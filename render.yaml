@@ -4,8 +4,9 @@
 # Plans "free" pour démarrer sans carte bancaire ni frais. Limites à connaître :
 # - Web service gratuit : se met en veille après 15 min d'inactivité (redémarre
 #   en 30-60s au prochain accès), 750h/mois.
-# - Postgres gratuit : 256 Mo, expire après 90 jours (à recréer ensuite, ou à
-#   passer sur un plan payant avant l'expiration si le projet devient réel).
+# - Postgres gratuit : une seule instance par compte, expire après 30 jours.
+#   La base est donc créée à part (voir DEPLOYMENT.md) et DATABASE_URL est
+#   renseignée à la main dans le service.
 # Passer plan: free -> plan: starter plus tard si besoin d'un service "always-on".
 services:
   - type: web
@@ -23,10 +24,11 @@ services:
         value: ".onrender.com"
       - key: SCORING_API_KEY
         generateValue: true
+      # Base partagée : une base « credit_scoring » dans l'instance PostgreSQL
+      # gratuite existante (Render n'autorise qu'une base gratuite par compte).
+      # Valeur saisie à la main dans l'onglet Environment, jamais versionnée.
       - key: DATABASE_URL
-        fromDatabase:
-          name: credit-scoring-db
-          property: connectionString
+        sync: false
       - key: RATELIMIT_ENABLE
         value: "True"
       - key: SECURE_SSL_REDIRECT
@@ -43,8 +45,3 @@ services:
         value: "Demo-Credit-2026"
       - key: ENVIRONMENT_LABEL
         value: "Démonstration"
-
-databases:
-  - name: credit-scoring-db
-    plan: free
-    postgresMajorVersion: 16
