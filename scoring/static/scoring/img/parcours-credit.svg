@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 240" width="520" height="240" role="img" aria-labelledby="t d" font-family="Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif">
+  <title id="t">Parcours d'une demande de crédit</title>
+  <desc id="d">Exemple fictif : une demande de prêt auto de 15 000 euros sur 48 mois est scorée (probabilité de défaut 3,8 %, grade B) puis accordée avec une mensualité de 349 euros.</desc>
+
+  <!-- Cartes -->
+  <g fill="#0f2a44" stroke="#1f4b75" stroke-width="1.2">
+    <rect x="1" y="12" width="148" height="216" rx="14"/>
+    <rect x="186" y="12" width="148" height="216" rx="14"/>
+    <rect x="371" y="12" width="148" height="216" rx="14"/>
+  </g>
+
+  <!-- En-têtes -->
+  <g font-size="10" font-weight="700" fill="#b98b3e" letter-spacing="1.2">
+    <text x="15" y="36">1 · DEMANDE</text>
+    <text x="200" y="36">2 · SCORE</text>
+    <text x="385" y="36">3 · DÉCISION</text>
+  </g>
+
+  <!-- Flèches -->
+  <g stroke="#b98b3e" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M153 120h28M175 114l6 6-6 6"/>
+    <path d="M338 120h28M360 114l6 6-6 6"/>
+  </g>
+
+  <!-- 1. Demande : billet + pièce en euros -->
+  <g>
+    <rect x="30" y="52" width="66" height="38" rx="5" fill="#1d5a45" stroke="#3f8f6e"/>
+    <circle cx="63" cy="71" r="10" fill="none" stroke="#7cc4a2" stroke-width="1.4"/>
+    <text x="63" y="75.5" font-size="12" font-weight="700" fill="#cfeedd" text-anchor="middle">€</text>
+    <rect x="36" y="58" width="8" height="4" rx="1" fill="#7cc4a2"/>
+    <circle cx="104" cy="88" r="17" fill="#b98b3e" stroke="#e0bd7a" stroke-width="1.5"/>
+    <circle cx="104" cy="88" r="12.5" fill="none" stroke="#e0bd7a" stroke-width="1"/>
+    <text x="104" y="93.5" font-size="15" font-weight="700" fill="#0b1f33" text-anchor="middle">€</text>
+  </g>
+  <text x="75" y="134" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">15 000 €</text>
+  <text x="75" y="153" font-size="11" fill="#9fb0c6" text-anchor="middle">Prêt auto · 48 mois</text>
+  <line x1="15" y1="168" x2="135" y2="168" stroke="#1f4b75"/>
+  <text x="15" y="188" font-size="10" fill="#9fb0c6">Revenus / mois</text>
+  <text x="135" y="188" font-size="11" font-weight="600" fill="#ffffff" text-anchor="end">2 800 €</text>
+  <text x="15" y="208" font-size="10" fill="#9fb0c6">Charges / mois</text>
+  <text x="135" y="208" font-size="11" font-weight="600" fill="#ffffff" text-anchor="end">450 €</text>
+
+  <!-- 2. Score : jauge de probabilité de défaut -->
+  <g fill="none" stroke-width="9" stroke-linecap="butt">
+    <path d="M214 120A46 46 0 0 1 237 80.2" stroke="#2e9e66"/>
+    <path d="M237 80.2A46 46 0 0 1 283 80.2" stroke="#d99a1e"/>
+    <path d="M283 80.2A46 46 0 0 1 306 120" stroke="#d0453a"/>
+  </g>
+  <line x1="260" y1="120" x2="227.4" y2="104.8" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="260" cy="120" r="5" fill="#ffffff"/>
+  <text x="260" y="154" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">3,8 %</text>
+  <text x="260" y="171" font-size="10" fill="#9fb0c6" text-anchor="middle">Probabilité de défaut</text>
+  <rect x="226" y="184" width="68" height="22" rx="11" fill="#173f33" stroke="#2e9e66"/>
+  <text x="260" y="199" font-size="11" font-weight="700" fill="#8fdcb3" text-anchor="middle">Grade B</text>
+
+  <!-- 3. Décision : tampon « Accordé » + conditions -->
+  <circle cx="445" cy="78" r="26" fill="#1d7a4d" stroke="#5cc98a" stroke-width="2"/>
+  <path d="M433 78l8 8 16-16" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="445" y="130" font-size="14" font-weight="800" fill="#5cc98a" text-anchor="middle" letter-spacing="1.5">ACCORDÉ</text>
+  <line x1="385" y1="146" x2="505" y2="146" stroke="#1f4b75"/>
+  <g font-size="10" fill="#9fb0c6">
+    <text x="385" y="166">Mensualité</text>
+    <text x="385" y="187">Taux annuel</text>
+    <text x="385" y="208">Taux d'effort</text>
+  </g>
+  <g font-size="11" font-weight="600" fill="#ffffff" text-anchor="end">
+    <text x="505" y="166">349 €</text>
+    <text x="505" y="187">5,5 %</text>
+    <text x="505" y="208">28,5 %</text>
+  </g>
+</svg>
