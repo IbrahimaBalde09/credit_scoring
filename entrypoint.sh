@@ -14,6 +14,12 @@ if [ -n "$DJANGO_SUPERUSER_USERNAME" ] && [ -n "$DJANGO_SUPERUSER_PASSWORD" ]; t
     python manage.py createsuperuser --noinput 2>/dev/null         && echo "Superutilisateur créé."         || echo "Superutilisateur déjà existant."
 fi
 
+if [ "$DEMO_MODE" = "True" ] && [ -n "$DEMO_PASSWORD" ]; then
+    echo "==> Mode démonstration : comptes et dossiers fictifs..."
+    # Le mot de passe est lu dans DEMO_PASSWORD (jamais passé en argument).
+    python manage.py seed_demo --force --if-empty
+fi
+
 echo "==> Vérification du journal d'audit..."
 python manage.py verify_audit_chain || echo "ALERTE : intégrité du journal d'audit compromise."
 

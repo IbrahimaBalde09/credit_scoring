@@ -31,6 +31,18 @@ services:
         value: "True"
       - key: SECURE_SSL_REDIRECT
         value: "True"
+      # Plan free = 512 Mo de RAM : un seul worker (XGBoost + SHAP chargés en mémoire).
+      - key: WEB_CONCURRENCY
+        value: "1"
+      # Démonstration publique (portfolio) : comptes de démo affichés sur la page
+      # de connexion, dossiers fictifs créés au premier démarrage, IP non conservées.
+      # Mot de passe volontairement public : à retirer pour un usage réel.
+      - key: DEMO_MODE
+        value: "True"
+      - key: DEMO_PASSWORD
+        value: "Demo-Credit-2026"
+      - key: ENVIRONMENT_LABEL
+        value: "Démonstration"
 
 databases:
   - name: credit-scoring-db

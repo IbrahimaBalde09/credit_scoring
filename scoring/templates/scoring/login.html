@@ -40,6 +40,23 @@
       </div>
       <input type="hidden" name="next" value="{{ next }}">
       <button type="submit" class="btn primary">Se connecter</button>
+      {% if demo_accounts %}
+      <div class="demo-box" aria-label="Accès de démonstration">
+        <div class="demo-head">
+          <span class="badge info">Démonstration</span>
+          <span>Données entièrement fictives · mot de passe commun : <code>{{ demo_password }}</code></span>
+        </div>
+        <div class="demo-accounts">
+          {% for username, label, hint in demo_accounts %}
+          <button type="button" class="demo-account" data-demo-user="{{ username }}" data-demo-password="{{ demo_password }}">
+            <strong>{{ label }}</strong>
+            <span>{{ hint }}</span>
+            <code>{{ username }}</code>
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
       <p class="legal">Après 10 tentatives par minute, l'accès est temporairement bloqué. La session expire après 30 minutes d'inactivité.</p>
     </form>
   </section>

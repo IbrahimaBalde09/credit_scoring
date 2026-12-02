@@ -3,6 +3,7 @@ import logging
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.views import LoginView
@@ -47,6 +48,17 @@ class RateLimitedLoginView(LoginView):
     """Connexion protégée contre le bruteforce (par IP)."""
     template_name = "scoring/login.html"
     redirect_authenticated_user = True
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        if settings.DEMO_MODE and settings.DEMO_PASSWORD:
+            ctx["demo_password"] = settings.DEMO_PASSWORD
+            ctx["demo_accounts"] = [
+                ("analyste", "Analyste crédit", "Saisit, score et décide les dossiers"),
+                ("risk", "Risk manager", "Valide les dérogations (4 yeux), monitoring"),
+                ("auditeur", "Auditeur", "Journal d'audit et monitoring, lecture seule"),
+            ]
+        return ctx
 
 
 @login_required

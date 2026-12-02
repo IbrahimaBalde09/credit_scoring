@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import logging
 
+from django.conf import settings
+
 from .models import AuditEvent
 
 audit_logger = logging.getLogger("scoring.audit")
 
 
 def get_client_ip(request) -> str | None:
-    if request is None:
+    if request is None or settings.DEMO_MODE:
+        # En démo publique, les IP des visiteurs ne sont pas conservées (RGPD) :
+        # le journal d'audit y est consultable par tous.
         return None
     # Derrière un reverse proxy de confiance (Render, nginx), la vraie IP
     # cliente est la première de X-Forwarded-For.

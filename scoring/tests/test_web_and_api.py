@@ -191,3 +191,28 @@ def test_legacy_endpoint_remains_compatible(client):
 def test_healthz(client):
     response = client.get(reverse("healthz"))
     assert response.status_code == 200 and response.json()["model_loaded"] is True
+
+
+# ---------------------------------------------------------------- Mode démonstration
+def test_login_page_hides_demo_accounts_by_default(client):
+    body = client.get(reverse("login")).content.decode()
+    assert "data-demo-user" not in body
+
+
+@override_settings(DEMO_MODE=True, DEMO_PASSWORD="Demo-Test-1")
+def test_demo_mode_shows_accounts_and_masks_ip(client, analyst):
+    body = client.get(reverse("login")).content.decode()
+    assert 'data-demo-user="analyste"' in body and "Demo-Test-1" in body
+    client.post(reverse("login"), {"username": "ana", "password": "Pwd-test-12345!"}, REMOTE_ADDR="203.0.113.9")
+    assert not AuditEvent.objects.filter(ip__isnull=False).exists()
+
+
+def test_seed_demo_if_empty_is_idempotent(monkeypatch, settings):
+    from django.core.management import call_command
+    settings.DEBUG = False
+    monkeypatch.setenv("DEMO_PASSWORD", "Demo-Test-2")
+    call_command("seed_demo", "--force", "--if-empty", "--applications", "3")
+    call_command("seed_demo", "--force", "--if-empty", "--applications", "3")
+    assert CreditApplication.objects.count() == 3
+    from django.contrib.auth import authenticate
+    assert authenticate(username="risk", password="Demo-Test-2") is not None

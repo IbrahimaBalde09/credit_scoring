@@ -112,6 +112,12 @@ sur un plan payant avant l'échéance si le projet devient réel).
   `/admin/` puis rattachez-les au groupe correspondant (un collaborateur =
   un rôle, pour respecter la séparation des fonctions).
 - `seed_demo` est réservé à la démo/recette (refusé si `DEBUG=False`, sauf `--force`).
+- **Démonstration publique** (`DEMO_MODE=True` + `DEMO_PASSWORD`, activés dans
+  `render.yaml`) : au démarrage, `seed_demo --if-empty` crée les comptes de démo
+  et 120 dossiers fictifs une seule fois ; la page de connexion affiche les
+  comptes avec un bouton de connexion en un clic ; les IP des visiteurs ne sont
+  pas conservées dans le journal d'audit. Le mot de passe est public : passez
+  `DEMO_MODE` à `False` (et supprimez les comptes de démo) pour un usage réel.
 - Planifiez `python manage.py verify_audit_chain` quotidiennement : un code
   de sortie non nul signale une altération du journal d'audit.
 - Après un ré-entraînement (`python src/train_pipeline.py`), livrez

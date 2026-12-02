@@ -5,6 +5,7 @@ couvrant tout le workflow (décisions, dérogations, validations 4 yeux).
 Réservé aux environnements hors production : refuse de s'exécuter si
 DEBUG=False, sauf --force.
 """
+import os
 import random
 import secrets
 from datetime import timedelta
@@ -69,14 +70,20 @@ class Command(BaseCommand):
         parser.add_argument("--applications", type=int, default=120)
         parser.add_argument("--days", type=int, default=75)
         parser.add_argument("--seed", type=int, default=7)
-        parser.add_argument("--password", default="", help="Mot de passe commun (sinon généré).")
+        parser.add_argument("--password", default="",
+                            help="Mot de passe commun (sinon variable DEMO_PASSWORD, sinon généré).")
         parser.add_argument("--force", action="store_true")
+        parser.add_argument("--if-empty", action="store_true",
+                            help="Ne crée les dossiers que si la base n'en contient aucun (démarrage idempotent).")
 
     def handle(self, *args, **opts):
         if not settings.DEBUG and not opts["force"]:
             raise CommandError("Commande de démonstration refusée hors DEBUG (utiliser --force en recette).")
 
         roles.ensure_roles()
+        # Le mot de passe peut venir de l'environnement pour ne pas apparaître
+        # dans la ligne de commande (visible dans la liste des processus).
+        opts["password"] = opts["password"] or os.environ.get("DEMO_PASSWORD", "")
         password = opts["password"] or secrets.token_urlsafe(12)
         User = get_user_model()
         users = {}
@@ -95,6 +102,8 @@ class Command(BaseCommand):
         now = timezone.now()
         start_idx = CreditApplication.objects.count()
         n = opts["applications"]
+        if opts["if_empty"] and start_idx:
+            n = 0
         for i in range(n):
             analyst = rng.choice(analysts)
             app = workflow.submit_application(random_profile(rng, start_idx + i), user=analyst)
@@ -124,7 +133,7 @@ class Command(BaseCommand):
                 workflow.validate(app, user=rng.choice(risk), decision=final,
                                   comment="" if confirm else "Proposition infirmée après revue complète du dossier.")
 
-        self.stdout.write(self.style.SUCCESS(f"{n} dossiers créés."))
+        self.stdout.write(self.style.SUCCESS(f"{n} dossiers créés ({start_idx} déjà présents)."))
         self.stdout.write("Comptes de démonstration : " + ", ".join(u[0] for u in USERS))
         if not opts["password"]:
             self.stdout.write(f"Mot de passe généré (commun aux comptes créés) : {password}")

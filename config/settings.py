@@ -150,6 +150,11 @@ X_FRAME_OPTIONS = "DENY"
 # Libellé d'environnement affiché dans l'interface (ex. "Recette", "Production").
 ENVIRONMENT_LABEL = os.environ.get("ENVIRONMENT_LABEL", "Développement" if DEBUG else "")
 
+# Démonstration publique (portfolio) : comptes de démo affichés sur la page de
+# connexion et données fictives créées au démarrage. Jamais en production réelle.
+DEMO_MODE = os.environ.get("DEMO_MODE", "False") == "True"
+DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "")
+
 # --------------------------------------------------------------------------
 # Sécurité production (activée automatiquement dès que DEBUG=False)
 # --------------------------------------------------------------------------

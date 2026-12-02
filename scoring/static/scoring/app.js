@@ -23,6 +23,16 @@
     node.style.width = Math.max(0, Math.min(100, parseFloat(node.dataset.w) || 0)) + "%";
   });
 
+  /* ---------- Connexion de démonstration en un clic ---------- */
+  document.querySelectorAll("[data-demo-user]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var form = btn.closest("form");
+      form.querySelector("#id_username").value = btn.dataset.demoUser;
+      form.querySelector("#id_password").value = btn.dataset.demoPassword;
+      form.submit();
+    });
+  });
+
   document.querySelectorAll("select[data-autosubmit]").forEach(function (node) {
     node.addEventListener("change", function () { node.form.submit(); });
   });
