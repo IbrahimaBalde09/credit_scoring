@@ -49,26 +49,36 @@ Le projet inclut un blueprint `render.yaml` prêt à l'emploi, configuré sur
 le **plan gratuit** (pas de carte bancaire nécessaire).
 
 ⚠️ Limites du plan gratuit à connaître : le service web se met en veille
-après 15 minutes d'inactivité (redémarre en 30-60s au prochain accès), et
-la base Postgres gratuite expire après 90 jours (à recréer, ou à passer
-sur un plan payant avant l'échéance si le projet devient réel).
+après 15 minutes d'inactivité (redémarre en 30-60s au prochain accès). Render
+n'autorise **qu'une base Postgres gratuite par compte**, qui expire après
+30 jours : le blueprint ne crée donc pas de base, `DATABASE_URL` est
+renseignée à la main (étape 3).
 
 1. Pousser le code sur un dépôt Git (GitHub/GitLab).
 2. Sur [render.com](https://render.com) : **New > Blueprint**, sélectionner
    le dépôt. Render détecte `render.yaml` et propose de créer :
-   - le service web (build via `Dockerfile`)
-   - une base Postgres managée, reliée automatiquement via `DATABASE_URL`
-3. `SECRET_KEY` et `SCORING_API_KEY` sont générés automatiquement par
+   - le service web (build via `Dockerfile`), sans base de données.
+3. **Base de données.** Soit une instance Postgres dédiée (payante, ou
+   gratuite si c'est la seule du compte), soit une base séparée dans une
+   instance existante de la même région :
+   ```bash
+   # en local, avec l'« External Database URL » de l'instance existante
+   psql "<External Database URL>" -c "CREATE DATABASE credit_scoring;"
+   ```
+   Dans l'onglet *Environment* du service, définir `DATABASE_URL` avec
+   l'« Internal Database URL » de l'instance en remplaçant le nom de base
+   final par `/credit_scoring`. Ne jamais versionner cette valeur.
+4. `SECRET_KEY` et `SCORING_API_KEY` sont générés automatiquement par
    Render (`generateValue: true`). Va dans l'onglet *Environment* du
    service pour les consulter/les communiquer aux systèmes appelants.
-4. **Important — artefact modèle** : `artifacts/model.joblib` doit être
+5. **Important — artefact modèle** : `artifacts/model.joblib` doit être
    présent dans l'image construite (il est inclus dans ce dépôt et n'est
    pas exclu par `.dockerignore`). Pour un modèle plus volumineux en
    production, préfère Git LFS ou une variable `MODEL_URL` +
    `MODEL_SHA256` pointant vers un stockage objet privé (S3/GCS signé) —
    voir `scoring/services.py::_maybe_fetch_model_from_url`.
-5. Une fois déployé, vérifier `https://<ton-service>.onrender.com/healthz/`.
-6. Créer le premier compte analyste :
+6. Une fois déployé, vérifier `https://<ton-service>.onrender.com/healthz/`.
+7. Créer le premier compte analyste :
    ```bash
    # depuis le Shell Render du service, ou en local avec le même DATABASE_URL
    python manage.py createsuperuser
