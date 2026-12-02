@@ -105,3 +105,15 @@ sur un plan payant avant l'échéance si le projet devient réel).
 - [ ] Sauvegardes de la base testées (restauration, pas juste l'export)
 - [ ] CI verte (`ruff`, `bandit`, `pytest`, `check --deploy`) avant tout
       déploiement
+## Habilitations et exploitation courante
+
+- Les rôles *Analyste crédit*, *Risk manager* et *Auditeur* sont créés
+  automatiquement à chaque `migrate`. Créez les comptes collaborateurs dans
+  `/admin/` puis rattachez-les au groupe correspondant (un collaborateur =
+  un rôle, pour respecter la séparation des fonctions).
+- `seed_demo` est réservé à la démo/recette (refusé si `DEBUG=False`, sauf `--force`).
+- Planifiez `python manage.py verify_audit_chain` quotidiennement : un code
+  de sortie non nul signale une altération du journal d'audit.
+- Après un ré-entraînement (`python src/train_pipeline.py`), livrez
+  ensemble les quatre fichiers de `artifacts/` : l'application refuse un
+  modèle dont l'empreinte ne correspond pas à `model_metadata.json`.

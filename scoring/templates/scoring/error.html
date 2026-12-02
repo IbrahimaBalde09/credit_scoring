@@ -1,0 +1,10 @@
+{% extends "scoring/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block body %}
+{% if user.is_authenticated %}{{ block.super }}{% else %}
+<main class="error-page"><div><div class="error-code">{{ code }}</div><h1>{{ title }}</h1><p class="t-muted mt">{{ message }}</p><p class="mt"><a class="btn primary" href="{% url 'login' %}">Se connecter</a></p></div></main>
+{% endif %}
+{% endblock %}
+{% block content %}
+<div class="error-page"><div><div class="error-code">{{ code }}</div><h1>{{ title }}</h1><p class="t-muted mt">{{ message }}</p><p class="mt"><a class="btn primary" href="{% url 'home' %}">Retour à l'accueil</a></p></div></div>
+{% endblock %}

@@ -1,0 +1,206 @@
+{% extends "scoring/base.html" %}
+{% load banking %}
+{% block title %}Dossier {{ app.reference }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{% url 'application_list' %}">Dossiers</a> / {{ app.reference }}</div>
+<div class="page-head">
+  <div>
+    <h1>{{ app.reference }} <span class="badge plain {{ app.status|tone }}">{{ app.get_status_display }}</span>
+      {% if app.is_override %}<span class="badge plain warn">Dérogation</span>{% endif %}</h1>
+    <p class="sub">Client <strong>{{ app.customer.reference }}</strong>{% if app.customer.display_name %} · {{ app.customer.display_name }}{% endif %}
+      · demande du {{ app.created_at|date:"d/m/Y à H:i" }} · {{ app.get_source_display }}{% if app.created_by %} ({{ app.created_by.get_username }}){% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'application_report' app.reference %}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
+      Fiche de décision (PDF)</a>
+  </div>
+</div>
+
+<div class="grid g-main mt">
+  <div class="stack">
+    <!-- Verdict -->
+    <section class="card">
+      <div class="card-body verdict">
+        <div class="gauge" aria-hidden="true">
+          <svg viewBox="0 0 200 116">
+            <path d="M16 100 A84 84 0 0 1 184 100" fill="none" stroke="#eef1f5" stroke-width="16" stroke-linecap="round"/>
+            <path d="M16 100 A84 84 0 0 1 184 100" fill="none" class="gauge-arc {{ app.recommendation|tone }}" stroke-width="16" stroke-linecap="round"
+                  pathLength="100" stroke-dasharray="{{ gauge_pct|stringformat:'.1f' }} 100"/>
+            <text x="100" y="86" text-anchor="middle" class="gauge-value">{{ app.probability_pct|num:1 }} %</text>
+            <text x="100" y="106" text-anchor="middle" class="gauge-label">probabilité de défaut</text>
+          </svg>
+        </div>
+        <div>
+          <div class="verdict-title">Recommandation du moteur</div>
+          <div class="verdict-value t-{{ app.recommendation|tone }}">{{ app.get_recommendation_display }}</div>
+          {% if app.recommendation != app.model_recommendation %}
+            <p class="t-muted">Modèle seul : {{ app.get_model_recommendation_display|lower }}, relevée par la politique de crédit.</p>
+          {% endif %}
+          <div class="verdict-meta">
+            <div><span>Note interne</span><strong><span class="rating {{ app.rating|rating_tone }}">{{ app.rating }}</span> / 10</strong></div>
+            <div><span>Perte attendue</span><strong>{{ app.expected_loss|eur }}</strong></div>
+            <div><span>Seuils de décision</span><strong>{{ thresholds.accept|num:1 }} % · {{ thresholds.reject|num:1 }} %</strong></div>
+            <div><span>Modèle</span><strong class="mono">{{ app.model_version }}</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Règles -->
+    <section class="card">
+      <div class="card-head"><h2>Politique de crédit</h2><span class="hint">{{ app.rule_results|length }} règle{{ app.rule_results|length|pluralize }} déclenchée{{ app.rule_results|length|pluralize }}</span></div>
+      <div class="card-body">
+        {% for r in app.rule_results %}
+          <div class="rule">
+            <span class="rule-code {{ r.severity|tone }}">{{ r.code }}</span>
+            <div><div class="rule-label">{{ r.label }} <span class="badge plain {{ r.severity|tone }}">{% if r.severity == "REJECT" %}Refus{% elif r.severity == "REVIEW" %}Examen{% else %}Information{% endif %}</span></div>
+              <div class="rule-detail">{{ r.detail }}</div></div>
+          </div>
+        {% empty %}
+          <div class="alert success">Aucune règle de politique déclenchée : le dossier respecte les normes d'octroi.</div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- SHAP -->
+    <section class="card">
+      <div class="card-head"><h2>Facteurs explicatifs du score</h2>
+        <div class="legend"><span><i class="shap-up-key"></i>Aggrave le risque</span><span><i class="shap-down-key"></i>Réduit le risque</span></div>
+      </div>
+      <div class="card-body">
+        {% if shap.enabled %}
+          {% for f in shap.risk_up %}
+            <div class="shap-row"><span>{{ f.feature }}</span><div class="shap-track"><div class="shap-fill up" data-w="{{ f.impact|bar_width:max_impact }}"></div></div><span class="shap-val">+{{ f.impact|floatformat:3 }}</span></div>
+          {% endfor %}
+          {% for f in shap.risk_down %}
+            <div class="shap-row"><span>{{ f.feature }}</span><div class="shap-track"><div class="shap-fill down" data-w="{{ f.impact|bar_width:max_impact }}"></div></div><span class="shap-val">{{ f.impact|floatformat:3 }}</span></div>
+          {% endfor %}
+          <p class="help t-muted mt">Contributions SHAP (log-odds) calculées pour ce dossier. Elles permettent de communiquer au client les principaux motifs de la décision.</p>
+        {% else %}
+          <p class="t-muted">Explicabilité non disponible pour ce dossier.</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Données -->
+    <div class="grid g-2">
+      <section class="card">
+        <div class="card-head"><h2>Emprunteur</h2></div>
+        <div class="card-body">
+          <table class="kv">
+            <tr><th>Âge</th><td>{{ app.age }} ans</td></tr>
+            <tr><th>Revenu annuel net</th><td>{{ app.annual_income|eur }}</td></tr>
+            <tr><th>Charges de crédit existantes</th><td>{{ app.monthly_charges|eur }} / mois</td></tr>
+            <tr><th>Logement</th><td>{{ app.get_home_ownership_display }}</td></tr>
+            <tr><th>Ancienneté professionnelle</th><td>{{ app.employment_length }} an{{ app.employment_length|pluralize }}</td></tr>
+            <tr><th>Historique de crédit</th><td>{{ app.credit_history_length }} an{{ app.credit_history_length|pluralize }}</td></tr>
+            <tr><th>Incident antérieur</th><td>{% if app.prior_default %}<span class="t-bad">Oui</span>{% else %}Non{% endif %}</td></tr>
+            <tr><th>Cotation</th><td>{{ app.loan_grade }}</td></tr>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Prêt</h2></div>
+        <div class="card-body">
+          <table class="kv">
+            <tr><th>Objet</th><td>{{ app.get_purpose_display }}</td></tr>
+            <tr><th>Montant</th><td>{{ app.amount|eur }}</td></tr>
+            <tr><th>Durée</th><td>{{ app.duration_months }} mois</td></tr>
+            <tr><th>Taux nominal</th><td>{{ app.interest_rate|pct:2 }}</td></tr>
+            <tr><th>Mensualité</th><td>{{ app.monthly_payment|eur:2 }}</td></tr>
+            <tr><th>Coût total des intérêts</th><td>{{ total_interest|eur:2 }}</td></tr>
+            <tr><th>Taux d'effort après crédit</th><td class="{% if app.debt_to_income > 35 %}t-bad{% endif %}">{{ app.debt_to_income|pct:2 }}</td></tr>
+            <tr><th>Reste à vivre</th><td>{{ app.remaining_income|eur }} / mois</td></tr>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><h2>Échéancier (synthèse annuelle)</h2><span class="hint">Montant total dû : {{ total_cost|eur:2 }}</span></div>
+      <div class="card-body flush table-wrap">
+        <table class="data">
+          <thead><tr><th>Année</th><th class="num">Capital remboursé</th><th class="num">Intérêts</th><th class="num">Capital restant dû</th></tr></thead>
+          <tbody>
+          {% for y in yearly %}
+            <tr><td>Année {{ y.year }}</td><td class="num">{{ y.principal|eur:2 }}</td><td class="num">{{ y.interest|eur:2 }}</td><td class="num">{{ y.remaining|eur:2 }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Colonne décision -->
+  <aside class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Décision</h2></div>
+      <div class="card-body">
+        {% if can_decide %}
+          <form method="post" action="{% url 'application_decide' app.reference %}"
+                data-confirm="Confirmez-vous la décision : %s ce dossier ?">
+            {% csrf_token %}
+            <div class="radio-row">
+              <label><input type="radio" name="decision" value="APPROVED" required> Accorder</label>
+              <label><input type="radio" name="decision" value="REJECTED"> Refuser</label>
+            </div>
+            <div class="field mt">
+              <label for="id_comment">Motivation</label>
+              <textarea name="comment" id="id_comment" rows="4" maxlength="2000" placeholder="Obligatoire pour un refus ou une dérogation (15 caractères min.)"></textarea>
+            </div>
+            {% if app.recommendation == "REJECT" %}<p class="help t-warn mt">Un accord constituerait une dérogation : il sera soumis à validation 4 yeux.</p>{% endif %}
+            {% if app.recommendation == "ACCEPT" %}<p class="help t-warn mt">Un refus constituerait une dérogation : il sera soumis à validation 4 yeux.</p>{% endif %}
+            <button class="btn primary mt" type="submit">Enregistrer la décision</button>
+          </form>
+        {% elif can_validate %}
+          <div class="alert warning">Proposition de <strong>{{ app.decided_by.get_username }}</strong> :
+            <strong>{% if app.proposed_decision == "APPROVED" %}accord{% else %}refus{% endif %}</strong>{% if app.is_override %} (dérogation){% endif %}.</div>
+          {% if app.decision_comment %}<p class="timeline"><span class="note">« {{ app.decision_comment }} »</span></p>{% endif %}
+          <form method="post" action="{% url 'application_validate' app.reference %}" class="mt"
+                data-confirm="Validation 4 yeux : confirmez-vous la décision finale %s ?">
+            {% csrf_token %}
+            <div class="radio-row">
+              <label><input type="radio" name="decision" value="APPROVED" required {% if app.proposed_decision == "APPROVED" %}checked{% endif %}> Accorder</label>
+              <label><input type="radio" name="decision" value="REJECTED" {% if app.proposed_decision == "REJECTED" %}checked{% endif %}> Refuser</label>
+            </div>
+            <div class="field mt">
+              <label for="id_vcomment">Commentaire de validation</label>
+              <textarea name="comment" id="id_vcomment" rows="3" maxlength="2000" placeholder="Obligatoire si vous infirmez la proposition"></textarea>
+            </div>
+            <button class="btn primary mt" type="submit">Valider la décision finale</button>
+          </form>
+        {% elif four_eyes_blocked %}
+          <div class="alert info">Vous avez proposé cette décision : la validation doit être effectuée par un autre risk manager (contrôle des 4 yeux).</div>
+        {% elif app.is_final %}
+          <div class="alert {% if app.status == 'APPROVED' %}success{% else %}error{% endif %}">Décision finale : <strong>{{ app.get_status_display }}</strong>.</div>
+        {% elif app.status == "PENDING_VALIDATION" %}
+          <div class="alert warning">En attente de validation par un risk manager.</div>
+        {% else %}
+          <div class="alert info">En attente de décision d'un analyste habilité.</div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Historique du dossier</h2><span class="hint">Journal d'audit</span></div>
+      <div class="card-body">
+        <ul class="timeline">
+          {% for e in events %}
+            <li>
+              <div class="when">{{ e.timestamp|date:"d/m/Y H:i:s" }} · {{ e.actor_label }}</div>
+              <div class="what">{{ e.get_action_display }}
+                {% if e.details.decision %} — {% if e.details.decision == "APPROVED" %}accord{% else %}refus{% endif %}{% endif %}
+                {% if e.details.override %} (dérogation){% endif %}</div>
+              {% if e.details.comment %}<div class="note">{{ e.details.comment }}</div>{% endif %}
+              <div class="hash" title="Empreinte SHA-256 chaînée">#{{ e.hash|slice:":12" }}</div>
+            </li>
+          {% empty %}
+            <li><div class="what t-muted">Aucun événement.</div></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}

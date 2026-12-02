@@ -1,484 +1,436 @@
 import csv
-import io
-import json
 import logging
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
+from decimal import Decimal
 
-from django.contrib.auth.decorators import login_required
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.views import LoginView
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import connection
-from django.db.models import Avg, Count, Sum
-from django.http import JsonResponse, HttpResponse
-from django.shortcuts import render
-from django.utils.dateparse import parse_date
+from django.db.models import Avg, Count, ExpressionWrapper, F, FloatField, Q, Sum
+from django.db.models.functions import TruncDate
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_POST
 
 try:
     from django_ratelimit.decorators import ratelimit
-except ImportError:  # pragma: no cover - garde-fou si le paquet manque
+except ImportError:  # pragma: no cover
     def ratelimit(*args, **kwargs):
         def decorator(func):
             return func
         return decorator
 
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.units import cm
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib.styles import getSampleStyleSheet
-
-from .auth import is_valid_api_key
-from .forms import CreditForm
-from .models import ScoreHistory
-from .services import build_result, model_available, shap_available, get_model_version
+from . import finance, monitoring, services, workflow
+from .audit import log_event, verify_chain
+from .forms import ApplicationFilterForm, CreditApplicationForm, DecisionForm
+from .models import AuditEvent, CreditApplication
+from .reports import application_pdf
+from .rules import get_policy
 
 logger = logging.getLogger("scoring")
-audit_logger = logging.getLogger("scoring.audit")
+
+perm = lambda codename: permission_required(f"scoring.{codename}", raise_exception=True)  # noqa: E731
+
+Status = CreditApplication.Status
 
 
-def get_client_ip(request) -> str | None:
-    forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR")
-
-
-def save_history(cleaned_data, result, *, source, request=None, analyst=None):
-    try:
-        entry = ScoreHistory.objects.create(
-            client_number=str(cleaned_data["client_number"]),
-            loan_amnt=float(cleaned_data["loan_amnt"]),
-            person_income=float(cleaned_data["person_income"]),
-            loan_int_rate=float(cleaned_data["loan_int_rate"]),
-            debt_ratio=float(cleaned_data["debt_ratio"]),
-            person_age=int(cleaned_data["person_age"]),
-            person_emp_length=float(cleaned_data["person_emp_length"]),
-            cb_person_cred_hist_length=float(cleaned_data["cb_person_cred_hist_length"]),
-            loan_grade=str(cleaned_data.get("loan_grade", "")),
-            person_home_ownership=str(cleaned_data.get("person_home_ownership", "")),
-            loan_intent=str(cleaned_data.get("loan_intent", "")),
-            cb_person_default_on_file=str(cleaned_data.get("cb_person_default_on_file", "")),
-            probability=float(result["prob"]),
-            decision=result["decision"],
-            risk=result["risk"],
-            analyst=analyst,
-            model_version=result.get("model_version", ""),
-            source=source,
-            request_ip=get_client_ip(request) if request is not None else None,
-        )
-        audit_logger.info(
-            "scoring_decision client=%s decision=%s probability=%.2f source=%s "
-            "analyst=%s model_version=%s ip=%s",
-            entry.client_number, entry.decision, entry.probability, entry.source,
-            getattr(analyst, "username", None), entry.model_version, entry.request_ip,
-        )
-    except Exception:
-        logger.exception("Erreur lors de l'enregistrement de l'historique de scoring")
-        raise
-
-
-def get_filtered_queryset(request):
-    decision_filter = request.GET.get("decision", "").strip()
-    start_date_str = request.GET.get("start_date", "").strip()
-    end_date_str = request.GET.get("end_date", "").strip()
-    client_search = request.GET.get("client_search", "").strip()
-    sort = request.GET.get("sort", "-created_at").strip()
-
-    allowed_sorts = {
-        "created_at": "created_at",
-        "-created_at": "-created_at",
-        "client_number": "client_number",
-        "-client_number": "-client_number",
-        "loan_amnt": "loan_amnt",
-        "-loan_amnt": "-loan_amnt",
-        "person_income": "person_income",
-        "-person_income": "-person_income",
-        "probability": "probability",
-        "-probability": "-probability",
-    }
-    sort = allowed_sorts.get(sort, "-created_at")
-
-    qs = ScoreHistory.objects.all()
-
-    if decision_filter in {"ACCEPT", "REVIEW", "REJECT"}:
-        qs = qs.filter(decision=decision_filter)
-
-    if client_search:
-        qs = qs.filter(client_number__icontains=client_search)
-
-    start_date = parse_date(start_date_str) if start_date_str else None
-    end_date = parse_date(end_date_str) if end_date_str else None
-
-    if start_date:
-        start_dt = datetime.combine(start_date, time.min)
-        qs = qs.filter(created_at__gte=start_dt)
-
-    if end_date:
-        end_dt = datetime.combine(end_date, time.max)
-        qs = qs.filter(created_at__lte=end_dt)
-
-    return qs, decision_filter, start_date_str, end_date_str, client_search, sort
-
-
-def decision_label(code):
-    mapping = {
-        "ACCEPT": "Accepté",
-        "REVIEW": "À examiner",
-        "REJECT": "Refusé",
-    }
-    return mapping.get(code, code)
+# --------------------------------------------------------------------------
+# Authentification
+# --------------------------------------------------------------------------
+@method_decorator(ratelimit(key="ip", rate="10/m", method="POST", block=True), name="post")
+class RateLimitedLoginView(LoginView):
+    """Connexion protégée contre le bruteforce (par IP)."""
+    template_name = "scoring/login.html"
+    redirect_authenticated_user = True
 
 
 @login_required
 def home(request):
-    result = None
-    error_message = None
+    if request.user.has_perm("scoring.view_portfolio"):
+        return redirect("dashboard")
+    return redirect("application_list")
 
+
+# --------------------------------------------------------------------------
+# Tableau de bord
+# --------------------------------------------------------------------------
+PERIODS = {"7": 7, "30": 30, "90": 90, "365": 365}
+
+
+@login_required
+@perm("view_portfolio")
+def dashboard(request):
+    period_key = request.GET.get("period", "30")
+    days = PERIODS.get(period_key, 30)
+    since = timezone.now() - timedelta(days=days)
+    qs = CreditApplication.objects.filter(created_at__gte=since)
+
+    agg = qs.aggregate(
+        total=Count("id"),
+        approved=Count("id", filter=Q(status=Status.APPROVED)),
+        rejected=Count("id", filter=Q(status=Status.REJECTED)),
+        pending_decision=Count("id", filter=Q(status=Status.PENDING_DECISION)),
+        pending_validation=Count("id", filter=Q(status=Status.PENDING_VALIDATION)),
+        overrides=Count("id", filter=Q(is_override=True)),
+        avg_pd=Avg("probability"),
+        requested=Sum("amount"),
+    )
+    approved_qs = qs.filter(status=Status.APPROVED)
+    approved_agg = approved_qs.aggregate(
+        volume=Sum("amount"),
+        el=Sum("expected_loss"),
+        weighted_pd=Sum(ExpressionWrapper(F("probability") * F("amount"), output_field=FloatField())),
+        avg_rate=Avg("interest_rate"),
+    )
+    decided = agg["approved"] + agg["rejected"]
+    volume = approved_agg["volume"] or Decimal("0")
+    el = approved_agg["el"] or Decimal("0")
+
+    kpis = {
+        **agg,
+        "approval_rate": round(100 * agg["approved"] / decided, 1) if decided else None,
+        "volume": volume,
+        "expected_loss": el,
+        "cost_of_risk": round(float(el) / float(volume) * 100, 2) if volume else None,
+        "weighted_pd": round(100 * float(approved_agg["weighted_pd"] or 0) / float(volume), 2) if volume else None,
+        "avg_pd": round(100 * (agg["avg_pd"] or 0), 2),
+        "avg_rate": approved_agg["avg_rate"],
+    }
+
+    # Volumes quotidiens
+    daily = {
+        row["day"]: row
+        for row in qs.annotate(day=TruncDate("created_at")).values("day").annotate(
+            n=Count("id"), approved=Count("id", filter=Q(status=Status.APPROVED))
+        )
+    }
+    today = timezone.localdate()
+    chart_days = min(days, 30)
+    volume_series = []
+    for i in range(chart_days - 1, -1, -1):
+        d = today - timedelta(days=i)
+        row = daily.get(d, {})
+        volume_series.append({"label": d.strftime("%d/%m"), "n": row.get("n", 0), "approved": row.get("approved", 0)})
+
+    reco = {r["recommendation"]: r["n"] for r in qs.values("recommendation").annotate(n=Count("id"))}
+    ratings = {r["rating"]: r["n"] for r in qs.values("rating").annotate(n=Count("id"))}
+    by_purpose = list(
+        approved_qs.values("purpose").annotate(volume=Sum("amount"), n=Count("id")).order_by("-volume")
+    )
+    purpose_labels = dict(CreditApplication._meta.get_field("purpose").choices)
+    for row in by_purpose:
+        row["label"] = purpose_labels.get(row["purpose"], row["purpose"])
+        row["share"] = round(100 * float(row["volume"]) / float(volume), 1) if volume else 0
+
+    charts = {
+        "volume": volume_series,
+        "recommendation": [
+            {"label": "Favorable", "value": reco.get("ACCEPT", 0), "tone": "ok"},
+            {"label": "Examen requis", "value": reco.get("REVIEW", 0), "tone": "warn"},
+            {"label": "Défavorable", "value": reco.get("REJECT", 0), "tone": "bad"},
+        ],
+        "ratings": [{"label": str(g), "value": ratings.get(g, 0)} for g in range(1, 11)],
+    }
+
+    my_queue = None
+    if request.user.has_perm("scoring.validate_application"):
+        my_queue = ("validation", CreditApplication.objects.filter(status=Status.PENDING_VALIDATION)
+                    .exclude(decided_by=request.user).count())
+    elif request.user.has_perm("scoring.decide_application"):
+        my_queue = ("decision", CreditApplication.objects.filter(status=Status.PENDING_DECISION).count())
+
+    return render(request, "scoring/dashboard.html", {
+        "kpis": kpis,
+        "charts": charts,
+        "by_purpose": by_purpose,
+        "recent": qs.select_related("customer")[:8],
+        "period": str(days),
+        "periods": [("7", "7 jours"), ("30", "30 jours"), ("90", "90 jours"), ("365", "12 mois")],
+        "my_queue": my_queue,
+        "nav": "dashboard",
+    })
+
+
+# --------------------------------------------------------------------------
+# Dossiers
+# --------------------------------------------------------------------------
+SORTS = {
+    "date": "created_at", "-date": "-created_at",
+    "amount": "amount", "-amount": "-amount",
+    "pd": "probability", "-pd": "-probability",
+    "ref": "reference", "-ref": "-reference",
+}
+
+
+def filtered_applications(request, base_qs=None):
+    form = ApplicationFilterForm(request.GET or None)
+    qs = (base_qs if base_qs is not None else CreditApplication.objects.all()).select_related("customer", "decided_by")
+    if form.is_valid():
+        d = form.cleaned_data
+        if d.get("q"):
+            q = d["q"].strip()
+            qs = qs.filter(Q(reference__icontains=q) | Q(customer__reference__icontains=q)
+                           | Q(customer__last_name__icontains=q) | Q(customer__first_name__icontains=q))
+        if d.get("status"):
+            qs = qs.filter(status=d["status"])
+        if d.get("recommendation"):
+            qs = qs.filter(recommendation=d["recommendation"])
+        tz = timezone.get_current_timezone()
+        if d.get("start"):
+            qs = qs.filter(created_at__gte=datetime.combine(d["start"], time.min, tzinfo=tz))
+        if d.get("end"):
+            qs = qs.filter(created_at__lte=datetime.combine(d["end"], time.max, tzinfo=tz))
+    sort = request.GET.get("sort", "-date")
+    qs = qs.order_by(SORTS.get(sort, "-created_at"))
+    return form, qs, sort
+
+
+@login_required
+@perm("view_creditapplication")
+def application_list(request):
+    form, qs, sort = filtered_applications(request)
+    page = Paginator(qs, 20).get_page(request.GET.get("page"))
+    params = request.GET.copy()
+    params.pop("page", None)
+    return render(request, "scoring/application_list.html", {
+        "filter_form": form, "page_obj": page, "sort": sort, "querystring": params.urlencode(),
+        "nav": "applications", "title": "Dossiers de crédit",
+    })
+
+
+@login_required
+@perm("validate_application")
+def validation_queue(request):
+    base = CreditApplication.objects.filter(status=Status.PENDING_VALIDATION)
+    form, qs, sort = filtered_applications(request, base)
+    page = Paginator(qs, 20).get_page(request.GET.get("page"))
+    return render(request, "scoring/application_list.html", {
+        "filter_form": None, "page_obj": page, "sort": sort, "querystring": "",
+        "nav": "validation", "title": "File de validation (4 yeux)",
+        "subtitle": "Dérogations à la recommandation et dossiers hors délégation analyste.",
+    })
+
+
+@login_required
+@perm("add_creditapplication")
+def application_new(request):
     if request.method == "POST":
-        form = CreditForm(request.POST)
-
+        form = CreditApplicationForm(request.POST)
         if form.is_valid():
             try:
-                result = build_result(form.cleaned_data)
-                save_history(
-                    form.cleaned_data, result,
-                    source="WEB", request=request, analyst=request.user,
-                )
-            except FileNotFoundError as e:
-                error_message = str(e)
+                app = workflow.submit_application(form.cleaned_data, user=request.user, request=request)
+            except FileNotFoundError:
+                logger.exception("Modèle indisponible")
+                messages.error(request, "Le moteur de scoring est indisponible. Contactez l'exploitation.")
             except Exception:
-                logger.exception("Erreur pendant le scoring (formulaire web)")
-                error_message = "Une erreur est survenue pendant le scoring. Merci de réessayer."
+                logger.exception("Erreur pendant le scoring")
+                messages.error(request, "Une erreur technique est survenue. Le dossier n'a pas été enregistré.")
+            else:
+                messages.success(request, f"Dossier {app.reference} créé et scoré.")
+                return redirect("application_detail", reference=app.reference)
     else:
-        form = CreditForm()
-
-    return render(
-        request,
-        "scoring/home.html",
-        {
-            "form": form,
-            "result": result,
-            "error_message": error_message,
-            "model_available": model_available(),
-            "shap_available": shap_available(),
-        },
-    )
+        form = CreditApplicationForm()
+    return render(request, "scoring/application_form.html", {
+        "form": form,
+        "nav": "new",
+        "policy": get_policy(),
+        "model_ready": services.model_available(),
+    })
 
 
 @login_required
-def dashboard(request):
-    qs, decision_filter, start_date_str, end_date_str, client_search, sort = get_filtered_queryset(request)
-    page_number = request.GET.get("page", 1)
+@perm("view_creditapplication")
+def application_detail(request, reference):
+    app = get_object_or_404(CreditApplication.objects.select_related(
+        "customer", "decided_by", "validated_by", "created_by"), reference=reference)
+    log_event(AuditEvent.Action.APPLICATION_VIEWED, request=request, object_ref=app.reference)
 
-    try:
-        total = qs.count()
-        avg_probability = qs.aggregate(avg=Avg("probability"))["avg"] or 0
+    schedule = finance.amortization_schedule(app.amount, app.interest_rate, app.duration_months)
+    yearly = []
+    for year_idx in range(0, len(schedule), 12):
+        chunk = schedule[year_idx:year_idx + 12]
+        yearly.append({
+            "year": year_idx // 12 + 1,
+            "interest": sum(line.interest for line in chunk),
+            "principal": sum(line.principal for line in chunk),
+            "remaining": chunk[-1].remaining,
+        })
+    total_interest = sum(line.interest for line in schedule)
 
-        decision_counts_qs = (
-            qs.values("decision")
-            .annotate(count=Count("id"))
-            .order_by()
-        )
+    shap = app.explanation or {}
+    max_impact = max([abs(x["impact"]) for x in shap.get("risk_up", []) + shap.get("risk_down", [])] or [1])
 
-        decision_counts = {
-            "ACCEPT": 0,
-            "REVIEW": 0,
-            "REJECT": 0,
-        }
-        for row in decision_counts_qs:
-            decision_counts[row["decision"]] = row["count"]
+    user = request.user
+    can_decide = user.has_perm("scoring.decide_application") and app.status == Status.PENDING_DECISION
+    can_validate = (user.has_perm("scoring.validate_application") and app.status == Status.PENDING_VALIDATION
+                    and app.decided_by_id != user.pk)
+    four_eyes_blocked = (user.has_perm("scoring.validate_application") and app.status == Status.PENDING_VALIDATION
+                         and app.decided_by_id == user.pk)
 
-        accept_count = decision_counts["ACCEPT"]
-        review_count = decision_counts["REVIEW"]
-        reject_count = decision_counts["REJECT"]
-
-        accept_rate = round((accept_count / total) * 100, 2) if total else 0
-        review_rate = round((review_count / total) * 100, 2) if total else 0
-        reject_rate = round((reject_count / total) * 100, 2) if total else 0
-
-        low_risk = qs.filter(probability__lt=10).count()
-        medium_risk = qs.filter(probability__gte=10, probability__lt=30).count()
-        high_risk = qs.filter(probability__gte=30).count()
-
-        if avg_probability < 10:
-            portfolio_risk_label = "Faible"
-        elif avg_probability < 30:
-            portfolio_risk_label = "Modéré"
-        else:
-            portfolio_risk_label = "Élevé"
-
-        exposure_total = qs.aggregate(total=Sum("loan_amnt"))["total"] or 0
-        exposure_accept = qs.filter(decision="ACCEPT").aggregate(total=Sum("loan_amnt"))["total"] or 0
-        exposure_review = qs.filter(decision="REVIEW").aggregate(total=Sum("loan_amnt"))["total"] or 0
-        exposure_reject = qs.filter(decision="REJECT").aggregate(total=Sum("loan_amnt"))["total"] or 0
-
-        # Perte attendue = somme(montant * probabilité de défaut), calculée
-        # en base plutôt qu'en itérant en Python ligne à ligne.
-        expected_loss = 0
-        for loan_amnt, probability in qs.values_list("loan_amnt", "probability"):
-            expected_loss += float(loan_amnt) * (float(probability) / 100.0)
-        expected_loss = round(expected_loss, 2)
-
-        trend_items = list(qs.order_by("-created_at")[:20])
-        chart_labels = []
-        chart_probabilities = []
-        for item in reversed(trend_items):
-            chart_labels.append(item.created_at.strftime("%d/%m %H:%M"))
-            chart_probabilities.append(round(item.probability, 2))
-
-        table_qs = qs.order_by(sort)
-        paginator = Paginator(table_qs, 10)
-        page_obj = paginator.get_page(page_number)
-
-    except Exception:
-        logger.exception("Erreur lors du calcul des indicateurs du dashboard")
-        total = 0
-        avg_probability = 0
-        accept_count = 0
-        review_count = 0
-        reject_count = 0
-        accept_rate = 0
-        review_rate = 0
-        reject_rate = 0
-        low_risk = 0
-        medium_risk = 0
-        high_risk = 0
-        portfolio_risk_label = "Non disponible"
-        exposure_total = 0
-        exposure_accept = 0
-        exposure_review = 0
-        exposure_reject = 0
-        expected_loss = 0
-        chart_labels = []
-        chart_probabilities = []
-        page_obj = []
-
-    context = {
-        "total": total,
-        "avg_probability": round(avg_probability, 2),
-        "accept_count": accept_count,
-        "review_count": review_count,
-        "reject_count": reject_count,
-        "accept_rate": accept_rate,
-        "review_rate": review_rate,
-        "reject_rate": reject_rate,
-        "page_obj": page_obj,
-        "chart_labels": json.dumps(chart_labels, ensure_ascii=False),
-        "chart_probabilities": json.dumps(chart_probabilities),
-        "risk_bucket_labels": json.dumps(
-            ["Faible (<10%)", "Modéré (10-30%)", "Élevé (>=30%)"],
-            ensure_ascii=False
-        ),
-        "risk_bucket_values": json.dumps([low_risk, medium_risk, high_risk]),
-        "portfolio_risk_label": portfolio_risk_label,
-        "exposure_total": round(exposure_total, 2),
-        "exposure_accept": round(exposure_accept, 2),
-        "exposure_review": round(exposure_review, 2),
-        "exposure_reject": round(exposure_reject, 2),
-        "expected_loss": expected_loss,
-        "decision_filter": decision_filter,
-        "start_date": start_date_str,
-        "end_date": end_date_str,
-        "client_search": client_search,
-        "sort": sort,
-    }
-    return render(request, "scoring/dashboard.html", context)
+    thresholds = services.policy
+    return render(request, "scoring/application_detail.html", {
+        "app": app,
+        "yearly": yearly,
+        "total_interest": total_interest,
+        "total_cost": app.amount + total_interest,
+        "shap": shap,
+        "max_impact": max_impact,
+        "can_decide": can_decide,
+        "can_validate": can_validate,
+        "four_eyes_blocked": four_eyes_blocked,
+        "decision_form": DecisionForm(),
+        "events": AuditEvent.objects.filter(object_ref=app.reference).exclude(
+            action=AuditEvent.Action.APPLICATION_VIEWED).order_by("id"),
+        "thresholds": {"accept": thresholds["t_accept"] * 100, "reject": thresholds["t_reject"] * 100},
+        "gauge_pct": min(app.probability / 0.5, 1) * 100,
+        "nav": "applications",
+    })
 
 
-@login_required
-def export_csv(request):
-    qs, _, _, _, client_search, sort = get_filtered_queryset(request)
-    rows = qs.order_by(sort)
-
-    response = HttpResponse(content_type="text/csv; charset=utf-8")
-    response["Content-Disposition"] = 'attachment; filename="dashboard_credit_scoring.csv"'
-
-    response.write("\ufeff")
-    writer = csv.writer(response, delimiter=";")
-    writer.writerow([
-        "Numéro client",
-        "Date",
-        "Montant",
-        "Revenu",
-        "Taux intérêt",
-        "Taux endettement",
-        "Probabilité défaut (%)",
-        "Décision",
-        "Risque",
-        "Grade",
-        "Logement",
-        "Objet prêt",
-    ])
-
-    for item in rows:
-        writer.writerow([
-            item.client_number,
-            item.created_at.strftime("%d/%m/%Y %H:%M"),
-            item.loan_amnt,
-            item.person_income,
-            item.loan_int_rate,
-            item.debt_ratio,
-            round(item.probability, 2),
-            decision_label(item.decision),
-            item.risk,
-            item.loan_grade,
-            item.person_home_ownership,
-            item.loan_intent,
-        ])
-
-    audit_logger.info("export_csv user=%s rows=%d", request.user.username, rows.count())
-    return response
-
-
-@login_required
-def export_pdf(request):
-    qs, decision_filter, start_date_str, end_date_str, client_search, sort = get_filtered_queryset(request)
-    rows = qs.order_by(sort)
-
-    buffer = io.BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=1 * cm, leftMargin=1 * cm)
-    styles = getSampleStyleSheet()
-    elements = []
-
-    elements.append(Paragraph("Export Dashboard Credit Scoring", styles["Title"]))
-    elements.append(Spacer(1, 12))
-
-    filters_text = (
-        f"Décision: {decision_label(decision_filter) if decision_filter else 'Toutes'} | "
-        f"Date début: {start_date_str or 'Non définie'} | "
-        f"Date fin: {end_date_str or 'Non définie'} | "
-        f"Recherche client: {client_search or 'Aucune'}"
-    )
-    elements.append(Paragraph(filters_text, styles["Normal"]))
-    elements.append(Spacer(1, 12))
-
-    table_data = [[
-        "Client", "Date", "Montant", "Revenu", "Probabilité", "Décision", "Risque"
-    ]]
-
-    for item in rows[:200]:
-        table_data.append([
-            item.client_number,
-            item.created_at.strftime("%d/%m/%Y %H:%M"),
-            f"{item.loan_amnt:.2f}",
-            f"{item.person_income:.2f}",
-            f"{item.probability:.2f}%",
-            decision_label(item.decision),
-            item.risk,
-        ])
-
-    table = Table(table_data, repeatRows=1)
-    table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1d3f5e")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-        ("BACKGROUND", (0, 1), (-1, -1), colors.whitesmoke),
-        ("FONTSIZE", (0, 0), (-1, -1), 8),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.whitesmoke, colors.lightgrey]),
-    ]))
-    elements.append(table)
-
-    doc.build(elements)
-    pdf = buffer.getvalue()
-    buffer.close()
-
-    audit_logger.info("export_pdf user=%s rows=%d", request.user.username, len(table_data) - 1)
-
-    response = HttpResponse(content_type="application/pdf")
-    response["Content-Disposition"] = 'attachment; filename="dashboard_credit_scoring.pdf"'
-    response.write(pdf)
-    return response
-
-
-@csrf_exempt
-@require_http_methods(["POST"])
-@ratelimit(key="header:x-api-key", rate="60/m", block=True)
-def api_score(request):
-    """
-    Endpoint machine-à-machine pour les systèmes internes du SI bancaire.
-    Authentification par clé API (`X-API-Key`), pas de session utilisateur.
-    """
-    if not is_valid_api_key(request):
-        logger.warning("Tentative d'accès à l'API de scoring avec une clé invalide ou absente (ip=%s)", get_client_ip(request))
-        return JsonResponse({"error": "Authentification invalide ou manquante (X-API-Key)."}, status=401)
-
-    try:
-        payload = json.loads(request.body.decode("utf-8"))
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "JSON invalide."}, status=400)
-
-    form = CreditForm(payload)
-
+def _transition(request, reference, fn):
+    app = get_object_or_404(CreditApplication, reference=reference)
+    form = DecisionForm(request.POST)
     if not form.is_valid():
-        return JsonResponse(
-            {
-                "error": "Données invalides.",
-                "details": form.errors,
-            },
-            status=400,
-        )
-
+        messages.error(request, "Merci de choisir une décision.")
+        return redirect("application_detail", reference=reference)
     try:
-        result = build_result(form.cleaned_data)
-        save_history(form.cleaned_data, result, source="API", request=request, analyst=None)
-
-        return JsonResponse(
-            {
-                "client_number": form.cleaned_data["client_number"],
-                "probability": result["prob"],
-                "decision_code": result["decision"],
-                "decision": result["decision_fr"],
-                "risk": result["risk"],
-                "interpretation": result["interpretation"],
-                "thresholds": result["thresholds"],
-                "model_version": result["model_version"],
-                "negative_factors": result["neg"],
-                "positive_factors": result["pos"],
-                "shap": result["shap"],
-            }
-        )
-    except FileNotFoundError as e:
-        return JsonResponse({"error": str(e)}, status=500)
-    except Exception:
-        logger.exception("Erreur pendant le scoring (API)")
-        return JsonResponse({"error": "Erreur interne pendant le scoring."}, status=500)
+        app = fn(app, user=request.user, decision=form.cleaned_data["decision"],
+                 comment=form.cleaned_data["comment"], request=request)
+    except PermissionDenied as e:
+        messages.error(request, str(e))
+    except ValidationError as e:
+        messages.error(request, " ".join(e.messages))
+    else:
+        messages.success(request, f"Dossier {app.reference} : {app.get_status_display().lower()}.")
+    return redirect("application_detail", reference=reference)
 
 
-@method_decorator(
-    ratelimit(key="ip", rate="10/m", method="POST", block=True),
-    name="post",
-)
-class RateLimitedLoginView(LoginView):
-    """Login protégé contre le bruteforce (par IP)."""
-    template_name = "scoring/login.html"
+@login_required
+@require_POST
+def application_decide(request, reference):
+    return _transition(request, reference, workflow.decide)
 
 
+@login_required
+@require_POST
+def application_validate(request, reference):
+    return _transition(request, reference, workflow.validate)
+
+
+@login_required
+@perm("view_creditapplication")
+def application_report(request, reference):
+    app = get_object_or_404(CreditApplication.objects.select_related("customer", "decided_by", "validated_by"),
+                            reference=reference)
+    events = list(AuditEvent.objects.filter(object_ref=app.reference).exclude(
+        action=AuditEvent.Action.APPLICATION_VIEWED).order_by("id"))
+    pdf = application_pdf(app, events)
+    log_event(AuditEvent.Action.EXPORT, request=request, object_ref=app.reference, details={"format": "pdf"})
+    response = HttpResponse(pdf, content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="fiche-decision-{app.reference}.pdf"'
+    return response
+
+
+@login_required
+@perm("view_portfolio")
+def export_csv(request):
+    _, qs, _ = filtered_applications(request)
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="dossiers-{timezone.localdate():%Y%m%d}.csv"'
+    response.write("﻿")
+    writer = csv.writer(response, delimiter=";")
+    writer.writerow(["Référence", "Date", "N° client", "Montant", "Durée (mois)", "Taux", "Mensualité",
+                     "Taux d'effort", "PD (%)", "Note", "Recommandation", "Statut", "Dérogation",
+                     "Décideur", "Validateur", "Perte attendue", "Version modèle"])
+    count = 0
+    for a in qs.select_related("validated_by").iterator():
+        count += 1
+        writer.writerow([
+            a.reference, timezone.localtime(a.created_at).strftime("%d/%m/%Y %H:%M"), a.customer.reference,
+            a.amount, a.duration_months, a.interest_rate, a.monthly_payment, a.debt_to_income,
+            f"{a.probability_pct:.2f}", a.rating, a.get_recommendation_display(), a.get_status_display(),
+            "Oui" if a.is_override else "Non", a.decided_by.get_username() if a.decided_by else "",
+            a.validated_by.get_username() if a.validated_by else "", a.expected_loss, a.model_version,
+        ])
+    log_event(AuditEvent.Action.EXPORT, request=request, details={"format": "csv", "rows": count,
+                                                                   "filters": request.GET.dict()})
+    return response
+
+
+# --------------------------------------------------------------------------
+# Monitoring & audit
+# --------------------------------------------------------------------------
+@login_required
+@perm("view_monitoring")
+def monitoring_view(request):
+    days = PERIODS.get(request.GET.get("period", "90"), 90)
+    return render(request, "scoring/monitoring.html", {
+        "drift": monitoring.compute_drift(days),
+        "stats": monitoring.decision_stats(days),
+        "meta": services.get_model_metadata(),
+        "policy": services.policy,
+        "credit_policy": get_policy(),
+        "period": str(days),
+        "periods": [("30", "30 jours"), ("90", "90 jours"), ("365", "12 mois")],
+        "nav": "monitoring",
+    })
+
+
+@login_required
+@perm("view_auditevent_log")
+def audit_log(request):
+    qs = AuditEvent.objects.all()
+    action = request.GET.get("action", "")
+    q = request.GET.get("q", "").strip()
+    if action:
+        qs = qs.filter(action=action)
+    if q:
+        qs = qs.filter(Q(actor_label__icontains=q) | Q(object_ref__icontains=q))
+    page = Paginator(qs, 30).get_page(request.GET.get("page"))
+    intact, checked, broken = verify_chain()
+    params = request.GET.copy()
+    params.pop("page", None)
+    return render(request, "scoring/audit_log.html", {
+        "page_obj": page, "actions": AuditEvent.Action.choices, "action": action, "q": q,
+        "chain_ok": intact, "chain_checked": checked, "chain_broken": broken,
+        "querystring": params.urlencode(), "nav": "audit",
+    })
+
+
+# --------------------------------------------------------------------------
+# Supervision
+# --------------------------------------------------------------------------
 def healthz(request):
-    """
-    Endpoint de supervision (utilisé par le healthcheck Docker / le load
-    balancer). Vérifie que la base de données répond et que le modèle ML
-    est chargé. Ne nécessite pas d'authentification (standard pour un
-    /healthz), ne renvoie aucune donnée sensible.
-    """
+    """Sonde de supervision (load balancer / Docker). Aucune donnée sensible."""
     db_ok = True
     try:
         connection.ensure_connection()
     except Exception:
         db_ok = False
-
-    is_model_loaded = model_available()
-    status_ok = db_ok and is_model_loaded
-
-    payload = {
-        "status": "ok" if status_ok else "degraded",
+    model_ok = services.model_available()
+    ok = db_ok and model_ok
+    return JsonResponse({
+        "status": "ok" if ok else "degraded",
         "database": db_ok,
-        "model_loaded": is_model_loaded,
-        "shap_loaded": shap_available(),
-        "model_version": get_model_version() if is_model_loaded else None,
-    }
-    return JsonResponse(payload, status=200 if status_ok else 503)
+        "model_loaded": model_ok,
+        "shap_loaded": services.shap_available(),
+        "model_version": services.get_model_version() if model_ok else None,
+    }, status=200 if ok else 503)
+
+
+def permission_denied(request, exception=None):
+    return render(request, "scoring/error.html", {
+        "code": 403, "title": "Accès refusé",
+        "message": "Votre profil n'est pas habilité à accéder à cette page.",
+    }, status=403)
+
+
+def page_not_found(request, exception=None):
+    return render(request, "scoring/error.html", {
+        "code": 404, "title": "Page introuvable", "message": "La ressource demandée n'existe pas.",
+    }, status=404)

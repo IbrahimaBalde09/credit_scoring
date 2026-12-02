@@ -1,0 +1,57 @@
+{% extends "scoring/base.html" %}
+{% block title %}Journal d'audit{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Journal d'audit</h1>
+    <p class="sub">Journal en ajout seul, chaîné par empreintes SHA-256. Toute altération a posteriori est détectée.</p>
+  </div>
+</div>
+
+{% if chain_ok %}
+<div class="alert success mt"><span><strong>Chaîne intègre</strong> — {{ chain_checked }} événement{{ chain_checked|pluralize }} vérifié{{ chain_checked|pluralize }} de bout en bout.</span></div>
+{% else %}
+<div class="alert error mt"><span><strong>Rupture d'intégrité détectée</strong> à l'événement n° {{ chain_broken.id }} ({{ chain_broken.timestamp|date:"d/m/Y H:i:s" }}). Escalade immédiate au RSSI et à la conformité.</span></div>
+{% endif %}
+
+<section class="card mt">
+  <form method="get" class="filters">
+    <div><label for="q">Acteur ou objet</label><input type="search" id="q" name="q" value="{{ q }}" placeholder="analyste, DOS-2026-…"></div>
+    <div><label for="action">Action</label>
+      <select id="action" name="action"><option value="">Toutes</option>
+        {% for value, label in actions %}<option value="{{ value }}" {% if value == action %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></div>
+    <div></div><div></div><div></div>
+    <div class="actions"><button class="btn primary">Filtrer</button><a class="btn" href="?">Réinitialiser</a></div>
+  </form>
+  <div class="card-body flush table-wrap">
+    <table class="data">
+      <thead><tr><th>N°</th><th>Horodatage</th><th>Acteur</th><th>Action</th><th>Objet</th><th>IP</th><th>Empreinte</th></tr></thead>
+      <tbody>
+      {% for e in page_obj %}
+        <tr>
+          <td class="t-muted">{{ e.id }}</td>
+          <td>{{ e.timestamp|date:"d/m/Y H:i:s" }}</td>
+          <td>{{ e.actor_label }}</td>
+          <td>{{ e.get_action_display }}{% if e.details.username %} <span class="t-muted">({{ e.details.username }})</span>{% endif %}</td>
+          <td>{% if e.object_ref and e.object_ref|slice:":4" == "DOS-" %}<a href="{% url 'application_detail' e.object_ref %}">{{ e.object_ref }}</a>{% else %}{{ e.object_ref|default:"—" }}{% endif %}</td>
+          <td class="mono">{{ e.ip|default:"—" }}</td>
+          <td class="hash" title="{{ e.hash }}">{{ e.hash|slice:":16" }}…</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" class="empty">Aucun événement.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_obj.paginator.num_pages > 1 %}
+  <div class="pagination">
+    <span>Page {{ page_obj.number }} sur {{ page_obj.paginator.num_pages }}</span>
+    <span class="pages">
+      {% if page_obj.has_previous %}<a class="btn sm" href="?{{ querystring }}&page={{ page_obj.previous_page_number }}">← Précédente</a>{% endif %}
+      {% if page_obj.has_next %}<a class="btn sm" href="?{{ querystring }}&page={{ page_obj.next_page_number }}">Suivante →</a>{% endif %}
+    </span>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

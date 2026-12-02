@@ -1,24 +1,31 @@
 """
 Moteur de scoring crédit.
 
-Ce module encapsule tout ce qui touche au modèle ML :
-- chargement de l'artefact versionné (jamais de téléchargement "à la volée"
-  depuis une URL publique non contrôlée : le modèle doit être livré avec
-  l'application, voir DEPLOYMENT.md) ;
-- calcul de la probabilité de défaut à partir des mêmes features que celles
-  utilisées à l'entraînement ;
-- application de la politique de décision (ACCEPT / REVIEW / REJECT) ;
-- explicabilité SHAP par requête.
+Responsabilités :
+- charger l'artefact modèle versionné (jamais téléchargé "à la volée" depuis
+  une URL non contrôlée : il est livré avec l'image, voir DEPLOYMENT.md) ;
+- construire les variables du modèle avec exactement la même sémantique
+  qu'à l'entraînement (src/train_pipeline.py) ;
+- produire une évaluation complète du dossier : probabilité de défaut (PD),
+  note interne, indicateurs financiers, règles de politique de crédit,
+  recommandation finale, perte attendue et explicabilité SHAP.
+
+Ce module ne touche pas à la base de données : il est appelé par la couche
+workflow (scoring/workflow.py) qui persiste et journalise.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
 from django.conf import settings
+
+from . import finance
+from .rules import combine, evaluate_rules, get_policy
 
 try:
     import joblib
@@ -26,8 +33,8 @@ except ImportError:  # pragma: no cover
     joblib = None
 
 try:
-    import shap
     import numpy as np
+    import shap
 except ImportError:  # pragma: no cover
     shap = None
     np = None
@@ -37,22 +44,33 @@ logger = logging.getLogger("scoring")
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODEL_PATH = Path(getattr(settings, "MODEL_PATH", BASE_DIR / "artifacts" / "model.joblib"))
 POLICY_PATH = Path(getattr(settings, "POLICY_PATH", BASE_DIR / "artifacts" / "policy.json"))
+METADATA_PATH = MODEL_PATH.parent / "model_metadata.json"
+REFERENCE_PROFILE_PATH = MODEL_PATH.parent / "reference_profile.json"
 
 DISPLAY_NAMES = {
     "loan_amnt": "Montant du prêt",
     "person_income": "Revenu annuel",
     "loan_int_rate": "Taux d'intérêt",
-    "loan_percent_income": "Ratio prêt/revenu",
+    "loan_percent_income": "Ratio prêt / revenu",
     "person_age": "Âge",
     "person_emp_length": "Ancienneté emploi",
-    "cb_person_cred_hist_length": "Historique de crédit",
-    "loan_grade": "Grade de crédit",
-    "person_home_ownership": "Situation logement",
+    "cb_person_cred_hist_length": "Ancienneté historique de crédit",
+    "loan_grade": "Cotation crédit",
+    "person_home_ownership": "Logement",
     "loan_intent": "Objet du prêt",
-    "cb_person_default_on_file": "Antécédent de défaut",
+    "cb_person_default_on_file": "Défaut antérieur",
 }
 
+# Échelle de notation interne : borne supérieure de PD de chaque classe.
+# 1 = meilleur risque, 10 = risque le plus élevé.
+RATING_SCALE = [0.005, 0.01, 0.02, 0.035, 0.05, 0.08, 0.12, 0.20, 0.35]
 
+RECOMMENDATION_LABELS = {"ACCEPT": "Favorable", "REVIEW": "Examen requis", "REJECT": "Défavorable"}
+
+
+# --------------------------------------------------------------------------
+# Chargement des artefacts
+# --------------------------------------------------------------------------
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -63,59 +81,62 @@ def _sha256(path: Path) -> str:
 
 def _maybe_fetch_model_from_url() -> None:
     """
-    Repli optionnel : si MODEL_URL est configurée (stockage objet interne,
-    signé, contrôlé par la banque) et que le fichier n'est pas déjà présent,
-    on le télécharge puis on vérifie son empreinte SHA-256 attendue
-    (MODEL_SHA256). En fonctionnement normal, cette fonction ne fait rien :
-    le modèle doit être packagé dans l'image Docker.
+    Repli optionnel : si MODEL_URL (stockage objet interne, https) est
+    configurée et que le fichier est absent, on le télécharge puis on vérifie
+    son empreinte SHA-256 (MODEL_SHA256). Refus si l'empreinte manque ou
+    diffère. En fonctionnement normal cette fonction ne fait rien.
     """
     model_url = getattr(settings, "MODEL_URL", "")
     if not model_url or MODEL_PATH.exists():
         return
-
-    expected_sha256 = getattr(settings, "MODEL_SHA256", "")
-    if not expected_sha256:
-        logger.error(
-            "MODEL_URL est configurée mais MODEL_SHA256 ne l'est pas : "
-            "téléchargement refusé (pas de vérification d'intégrité possible)."
-        )
+    expected = getattr(settings, "MODEL_SHA256", "")
+    if not expected:
+        logger.error("MODEL_URL configurée sans MODEL_SHA256 : téléchargement refusé.")
+        return
+    if not model_url.lower().startswith("https://"):
+        logger.error("MODEL_URL doit être une URL https://.")
         return
 
     import urllib.request
 
-    if not model_url.lower().startswith("https://"):
-        logger.error("MODEL_URL doit être une URL https:// (schéma refusé: %s).", model_url.split(":", 1)[0])
-        return
-
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = MODEL_PATH.with_suffix(".tmp")
-    logger.info("Téléchargement du modèle depuis la source configurée...")
+    # Schéma https vérifié ci-dessus, intégrité vérifiée ci-dessous (SHA-256).
     urllib.request.urlretrieve(model_url, tmp_path)  # nosec B310
-
-    actual_sha256 = _sha256(tmp_path)
-    if actual_sha256 != expected_sha256:
+    actual = _sha256(tmp_path)
+    if actual != expected:
         tmp_path.unlink(missing_ok=True)
-        logger.error(
-            "Empreinte SHA-256 du modèle téléchargé invalide (attendu=%s, obtenu=%s). "
-            "Fichier rejeté.", expected_sha256, actual_sha256,
-        )
+        logger.error("Empreinte du modèle téléchargé invalide (attendu=%s, obtenu=%s).", expected, actual)
         return
-
     tmp_path.rename(MODEL_PATH)
-    logger.info("Modèle téléchargé et vérifié avec succès.")
+
+
+def _read_json(path: Path, default):
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        logger.exception("Lecture impossible : %s", path)
+        return default
 
 
 def load_model():
     if joblib is None:
-        logger.error("joblib n'est pas installé, le scoring est indisponible.")
+        logger.error("joblib n'est pas installé : scoring indisponible.")
         return None
-
     _maybe_fetch_model_from_url()
-
     if not MODEL_PATH.exists():
-        logger.error("Artefact modèle introuvable: %s", MODEL_PATH)
+        logger.error("Artefact modèle introuvable : %s", MODEL_PATH)
         return None
 
+    metadata = _read_json(METADATA_PATH, {})
+    expected_sha = metadata.get("sha256")
+    if expected_sha and _sha256(MODEL_PATH) != expected_sha:
+        # Intégrité : on refuse de scorer avec un binaire qui ne correspond
+        # pas à la fiche de validation du modèle.
+        logger.critical("L'empreinte de %s ne correspond pas à model_metadata.json : modèle refusé.", MODEL_PATH)
+        return None
     try:
         return joblib.load(MODEL_PATH)
     except Exception:
@@ -124,47 +145,20 @@ def load_model():
 
 
 def load_policy() -> dict:
-    default_policy = {"t_accept": 0.10, "t_reject": 0.30}
-
-    if not POLICY_PATH.exists():
-        return default_policy
-
-    try:
-        with open(POLICY_PATH, "r", encoding="utf-8") as f:
-            policy = json.load(f)
-    except Exception:
-        logger.exception("Échec de lecture de la politique de décision, repli sur les valeurs par défaut.")
-        return default_policy
-
+    default = {"t_accept": 0.10, "t_reject": 0.30}
+    raw = _read_json(POLICY_PATH, default)
     return {
-        "t_accept": float(policy.get("t_accept", default_policy["t_accept"])),
-        "t_reject": float(policy.get("t_reject", default_policy["t_reject"])),
+        "t_accept": float(raw.get("t_accept", default["t_accept"])),
+        "t_reject": float(raw.get("t_reject", default["t_reject"])),
     }
 
 
 def _compute_model_version() -> str:
-    """
-    Version du modèle exposée dans l'API/l'audit trail. Priorité :
-    1. metadata explicite (artifacts/model_metadata.json), pour un vrai
-       pipeline MLOps (numéro de run, date d'entraînement, AUC...) ;
-    2. à défaut, empreinte SHA-256 courte du fichier modèle (garantit qu'on
-       sait toujours *exactement* quel binaire a produit une décision,
-       même sans metadata explicite).
-    """
-    metadata_path = MODEL_PATH.parent / "model_metadata.json"
-    if metadata_path.exists():
-        try:
-            with open(metadata_path, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-            version = meta.get("version")
-            if version:
-                return str(version)
-        except Exception:
-            logger.warning("model_metadata.json illisible, repli sur le hash du fichier.")
-
+    version = _read_json(METADATA_PATH, {}).get("version")
+    if version:
+        return str(version)
     if MODEL_PATH.exists():
         return f"sha256:{_sha256(MODEL_PATH)[:12]}"
-
     return "unknown"
 
 
@@ -178,7 +172,6 @@ if shap is not None and model is not None:
         _shap_explainer = shap.TreeExplainer(model.named_steps["classifier"])
     except Exception:
         logger.exception("Impossible d'initialiser l'explainer SHAP.")
-        _shap_explainer = None
 
 
 def model_available() -> bool:
@@ -193,220 +186,150 @@ def get_model_version() -> str:
     return MODEL_VERSION
 
 
-def prepare_input_dataframe(data: dict) -> pd.DataFrame:
+@lru_cache(maxsize=1)
+def get_model_metadata() -> dict:
+    return _read_json(METADATA_PATH, {})
+
+
+@lru_cache(maxsize=1)
+def get_reference_profile() -> dict:
+    return _read_json(REFERENCE_PROFILE_PATH, {})
+
+
+# --------------------------------------------------------------------------
+# Variables du modèle
+# --------------------------------------------------------------------------
+def model_features(data: dict) -> pd.DataFrame:
     """
-    Construit la ligne de features attendue par le pipeline sklearn, avec
-    exactement la même sémantique que les données d'entraînement.
+    Construit la ligne de variables attendue par le pipeline.
 
-    Important : `loan_percent_income` (feature utilisée par le modèle) est
-    RECALCULÉE ici à partir de loan_amnt / person_income, et n'est PAS prise
-    telle quelle depuis la saisie utilisateur. `debt_ratio` saisi par le
-    client représente son endettement global déclaré (toutes charges de
-    crédit confondues) : c'est une donnée business utile pour les règles de
-    garde-fou et l'affichage, mais ce n'est pas la feature sur laquelle le
-    modèle a été entraîné. Les confondre revient à empoisonner le modèle
-    avec une donnée déclarative non vérifiée.
+    `loan_percent_income` est RECALCULÉ (montant / revenu annuel) et jamais
+    pris depuis une saisie : une variable déclarative non vérifiée ne doit
+    pas pouvoir influencer le modèle.
     """
-    income = float(data["person_income"])
-    loan_amnt = float(data["loan_amnt"])
-    loan_percent_income = (loan_amnt / income) if income > 0 else 0.0
-
-    cb_default_raw = str(data.get("cb_person_default_on_file", "")).strip()
-    cb_default = "Y" if cb_default_raw in {"1", "Oui", "OUI", "Y", "YES"} else "N"
-
+    income = float(data["annual_income"])
+    amount = float(data["amount"])
     row = {
-        "loan_amnt": loan_amnt,
+        "person_age": float(data["age"]),
         "person_income": income,
-        "loan_int_rate": float(data["loan_int_rate"]),
-        "loan_percent_income": loan_percent_income,
-        "person_age": float(data["person_age"]),
-        "person_emp_length": float(data["person_emp_length"]),
-        "cb_person_cred_hist_length": float(data["cb_person_cred_hist_length"]),
-        "loan_grade": str(data.get("loan_grade", "")).strip().upper(),
-        "person_home_ownership": str(data.get("person_home_ownership", "")).strip().upper(),
-        "loan_intent": str(data.get("loan_intent", "")).strip().upper(),
-        "cb_person_default_on_file": cb_default,
+        "person_emp_length": float(data["employment_length"]),
+        "loan_amnt": amount,
+        "loan_int_rate": float(data["interest_rate"]),
+        "loan_percent_income": round(amount / income, 2) if income > 0 else 0.0,
+        "cb_person_cred_hist_length": float(data["credit_history_length"]),
+        "person_home_ownership": str(data["home_ownership"]).strip().upper(),
+        "loan_intent": str(data["purpose"]).strip().upper(),
+        "loan_grade": str(data["loan_grade"]).strip().upper(),
+        "cb_person_default_on_file": "Y" if data.get("prior_default") else "N",
     }
-
     return pd.DataFrame([row])
 
 
-def predict_score(data: dict) -> float:
+def predict_pd(data: dict) -> float:
     if model is None:
-        raise FileNotFoundError(
-            f"Modèle introuvable. Ajoute '{MODEL_PATH.name}' dans le dossier artifacts."
-        )
-
-    X = prepare_input_dataframe(data)
-    proba = model.predict_proba(X)[0][1]
-    return float(proba)
+        raise FileNotFoundError("Modèle de scoring indisponible (artefact absent ou intégrité non vérifiée).")
+    return float(model.predict_proba(model_features(data))[0][1])
 
 
-def decision_from_proba(p: float, t_accept: float | None = None, t_reject: float | None = None):
-    if t_accept is None:
-        t_accept = policy["t_accept"]
-
-    if t_reject is None:
-        t_reject = policy["t_reject"]
-
-    if p < t_accept:
-        return "ACCEPT", "Faible"
-
-    if p < t_reject:
-        return "REVIEW", "Modéré"
-
-    return "REJECT", "Élevé"
+def model_recommendation(pd_: float, t_accept: float | None = None, t_reject: float | None = None) -> str:
+    t_accept = policy["t_accept"] if t_accept is None else t_accept
+    t_reject = policy["t_reject"] if t_reject is None else t_reject
+    if pd_ < t_accept:
+        return "ACCEPT"
+    if pd_ < t_reject:
+        return "REVIEW"
+    return "REJECT"
 
 
-def interpretation(decision: str) -> str:
-    if decision == "ACCEPT":
-        return "Risque faible, dossier éligible à une acceptation automatique."
-
-    if decision == "REVIEW":
-        return "Risque intermédiaire, analyse manuelle recommandée."
-
-    return "Risque élevé de défaut selon la politique actuelle."
+def internal_rating(pd_: float) -> int:
+    for grade, upper in enumerate(RATING_SCALE, start=1):
+        if pd_ < upper:
+            return grade
+    return len(RATING_SCALE) + 1
 
 
-def risk_factors(data: dict):
-    negative = []
-    positive = []
-
-    debt_ratio = float(data["debt_ratio"])
-    loan_int_rate = float(data["loan_int_rate"])
-    income = float(data["person_income"])
-    emp_length = float(data["person_emp_length"])
-    cred_hist = float(data["cb_person_cred_hist_length"])
-    age = float(data["person_age"])
-    grade = str(data.get("loan_grade", "")).upper()
-    home = str(data.get("person_home_ownership", "")).upper()
-
-    # Règle prudentielle HCSF (France) : au-delà de 35% d'endettement, le
-    # dossier est considéré à risque même si le modèle ne le détecte pas
-    # (le modèle ne reçoit pas cette donnée déclarative brute, cf.
-    # prepare_input_dataframe).
-    if debt_ratio >= 35:
-        negative.append("Taux d'endettement déclaré supérieur au seuil prudentiel (35%)")
-    elif debt_ratio <= 25:
-        positive.append("Taux d'endettement maîtrisé")
-
-    if loan_int_rate >= 12:
-        negative.append("Taux d'intérêt élevé")
-    elif loan_int_rate <= 8:
-        positive.append("Taux d'intérêt modéré")
-
-    if income < 25000:
-        negative.append("Revenu annuel limité")
-    elif income >= 40000:
-        positive.append("Revenu confortable")
-
-    if emp_length < 2:
-        negative.append("Faible ancienneté professionnelle")
-    elif emp_length >= 3:
-        positive.append("Ancienneté emploi stable")
-
-    if cred_hist < 2:
-        negative.append("Historique de crédit limité")
-    elif cred_hist >= 4:
-        positive.append("Historique de crédit établi")
-
-    if grade in {"D", "E", "F", "G"}:
-        negative.append("Grade de crédit défavorable")
-
-    if home == "RENT":
-        negative.append("Situation locative")
-
-    if age >= 25:
-        positive.append("Profil d'âge plus mature")
-
-    return negative, positive
-
-
-def compute_shap_explanations(data: dict, top_n: int = 5):
-    """
-    Calcule les contributions SHAP réelles pour cette requête et retourne
-    les `top_n` facteurs qui augmentent le risque et ceux qui le réduisent,
-    avec des noms lisibles.
-    """
+def explain(data: dict, top_n: int = 6) -> dict:
+    """Contributions SHAP réelles (en log-odds) pour ce dossier."""
     if _shap_explainer is None or model is None:
-        return [], []
-
+        return {"enabled": False, "risk_up": [], "risk_down": []}
     try:
-        X = prepare_input_dataframe(data)
-        preprocessor = model.named_steps["preprocessor"]
-        X_t = preprocessor.transform(X)
+        X = model_features(data)
+        pre = model.named_steps["preprocessor"]
+        X_t = pre.transform(X)
         X_dense = X_t.toarray() if hasattr(X_t, "toarray") else np.asarray(X_t)
+        names = list(pre.get_feature_names_out())
+        values = _shap_explainer.shap_values(X_dense)
+        if isinstance(values, list):
+            values = values[-1]
 
-        try:
-            feature_names = list(preprocessor.get_feature_names_out())
-        except Exception:
-            feature_names = [f"f{i}" for i in range(X_dense.shape[1])]
-
-        shap_values = _shap_explainer.shap_values(X_dense)
-        if isinstance(shap_values, list):
-            # binaire : on garde la contribution vers la classe positive (défaut)
-            shap_values = shap_values[-1]
-
-        contributions = list(zip(feature_names, shap_values[0]))
-
-        def humanize(raw_name: str) -> str:
-            # les noms transformés ressemblent à "num__loan_amnt" ou
-            # "cat__loan_grade_B" : on retire le préfixe et on tente une
-            # correspondance avec DISPLAY_NAMES.
-            base = raw_name.split("__", 1)[-1]
+        def humanize(raw: str, active: bool) -> str:
+            base = raw.split("__", 1)[-1]
             for key, label in DISPLAY_NAMES.items():
-                if base == key or base.startswith(key + "_"):
-                    suffix = base[len(key):].lstrip("_")
-                    return f"{label}" + (f" ({suffix})" if suffix else "")
+                if base == key:
+                    return label
+                if base.startswith(key + "_"):
+                    # Variable indicatrice : on distingue la modalité du
+                    # client (=) d'une modalité absente qui pèse aussi (≠).
+                    return f"{label} {'=' if active else '≠'} {base[len(key) + 1:]}"
             return base
 
-        risk_up = sorted(contributions, key=lambda kv: kv[1], reverse=True)[:top_n]
-        risk_down = sorted(contributions, key=lambda kv: kv[1])[:top_n]
-
-        risk_up = [{"feature": humanize(k), "impact": round(float(v), 4)} for k, v in risk_up if v > 0]
-        risk_down = [{"feature": humanize(k), "impact": round(float(v), 4)} for k, v in risk_down if v < 0]
-
-        return risk_up, risk_down
+        row = X_dense[0]
+        contribs = [(n, float(v), bool(row[i])) for i, (n, v) in enumerate(zip(names, values[0]))]
+        up = sorted((c for c in contribs if c[1] > 0), key=lambda c: -c[1])[:top_n]
+        down = sorted((c for c in contribs if c[1] < 0), key=lambda c: c[1])[:top_n]
+        fmt = lambda items: [  # noqa: E731
+            {"feature": humanize(n, a), "impact": round(v, 4)} for n, v, a in items
+        ]
+        return {"enabled": True, "risk_up": fmt(up), "risk_down": fmt(down)}
     except Exception:
-        logger.exception("Échec du calcul SHAP pour cette requête.")
-        return [], []
+        logger.exception("Échec du calcul SHAP.")
+        return {"enabled": False, "risk_up": [], "risk_down": []}
 
 
-def build_result(data: dict) -> dict:
-    p = predict_score(data)
+# --------------------------------------------------------------------------
+# Évaluation complète d'un dossier
+# --------------------------------------------------------------------------
+def evaluate(data: dict) -> dict:
+    """
+    `data` attend les clés : age, annual_income, monthly_charges,
+    home_ownership, employment_length, credit_history_length, prior_default,
+    amount, duration_months, interest_rate, purpose, loan_grade.
+    """
+    pd_ = predict_pd(data)
+    model_reco = model_recommendation(pd_)
 
-    decision, risk = decision_from_proba(p)
+    payment = finance.monthly_payment(data["amount"], data["interest_rate"], int(data["duration_months"]))
+    dti = finance.debt_to_income_pct(data["annual_income"], data["monthly_charges"], payment)
+    rav = finance.remaining_income(data["annual_income"], data["monthly_charges"], payment)
+    lti = round(float(data["amount"]) / float(data["annual_income"]), 4) if float(data["annual_income"]) else 0
 
-    decision_fr_map = {
-        "ACCEPT": "Accepté",
-        "REVIEW": "À examiner",
-        "REJECT": "Refusé",
-    }
-
-    decision_fr = decision_fr_map.get(decision, decision)
-
-    explanation = interpretation(decision)
-
-    negative, positive = risk_factors(data)
-
-    risk_up, risk_down = compute_shap_explanations(data)
+    rules = evaluate_rules(
+        age=int(data["age"]),
+        duration_months=int(data["duration_months"]),
+        amount=data["amount"],
+        annual_income=data["annual_income"],
+        dti_pct=dti,
+        remaining_income=rav,
+        prior_default=bool(data.get("prior_default")),
+    )
+    recommendation = combine(model_reco, rules)
+    lgd = get_policy()["lgd"]
 
     return {
-        "prob": round(p * 100, 2),
-        "decision": decision,
-        "decision_fr": decision_fr,
-        "risk": risk,
-        "interpretation": explanation,
-        "neg": negative,
-        "pos": positive,
+        "pd": round(pd_, 6),
+        "rating": internal_rating(pd_),
+        "model_recommendation": model_reco,
+        "recommendation": recommendation,
+        "recommendation_label": RECOMMENDATION_LABELS[recommendation],
+        "rules": [r.as_dict() for r in rules],
+        "monthly_payment": payment,
+        "total_interest": finance.total_interest(data["amount"], data["interest_rate"], int(data["duration_months"])),
+        "debt_to_income": dti,
+        "remaining_income": rav,
+        "loan_to_income": lti,
+        "expected_loss": finance.expected_loss(pd_, lgd, data["amount"]),
+        "lgd": lgd,
+        "thresholds": {"accept": policy["t_accept"], "reject": policy["t_reject"]},
         "model_version": MODEL_VERSION,
-        "thresholds": {
-            "accept": round(policy["t_accept"] * 100, 2),
-            "reject": round(policy["t_reject"] * 100, 2),
-        },
-        "shap": {
-            "enabled": shap_available(),
-            "risk_up": risk_up,
-            "risk_down": risk_down,
-        },
+        "shap": explain(data),
     }

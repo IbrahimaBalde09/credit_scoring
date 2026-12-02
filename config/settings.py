@@ -22,8 +22,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # --------------------------------------------------------------------------
 SECRET_KEY = os.environ.get("SECRET_KEY", "django-insecure-dev-only-never-use-in-prod")
 DEBUG = os.environ.get("DEBUG", "False") == "True"
+# Exécution de la suite de tests : on autorise les valeurs de développement.
+TESTING = "pytest" in sys.modules or (len(sys.argv) > 1 and sys.argv[1] == "test")
 
-if not DEBUG and SECRET_KEY == "django-insecure-dev-only-never-use-in-prod":
+if not DEBUG and not TESTING and SECRET_KEY == "django-insecure-dev-only-never-use-in-prod":
     raise RuntimeError(
         "SECRET_KEY n'est pas défini en production. "
         "Génère une vraie valeur et passe-la via la variable d'environnement SECRET_KEY."
@@ -55,7 +57,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    "scoring",
+    "scoring.apps.ScoringConfig",
 ]
 
 MIDDLEWARE = [
@@ -67,6 +69,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "scoring.middleware.SecurityHeadersMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -81,6 +84,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "scoring.context_processors.navigation",
             ],
         },
     },
@@ -106,7 +110,7 @@ if DATABASE_URL:
         )
     }
 else:
-    if not DEBUG and "test" not in sys.argv and "pytest" not in sys.modules:
+    if not DEBUG and not TESTING:
         raise RuntimeError(
             "DATABASE_URL n'est pas défini en production. "
             "Configure une base Postgres (voir DEPLOYMENT.md)."
@@ -138,12 +142,19 @@ LOGOUT_REDIRECT_URL = "login"
 # (bonne pratique pour un outil manipulant des données financières clients).
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 SESSION_COOKIE_AGE = int(os.environ.get("SESSION_COOKIE_AGE", 60 * 30))  # 30 min
+# Expiration glissante : le délai repart à chaque requête -> déconnexion
+# après 30 min d'INACTIVITÉ (et non 30 min après la connexion).
+SESSION_SAVE_EVERY_REQUEST = True
+X_FRAME_OPTIONS = "DENY"
+
+# Libellé d'environnement affiché dans l'interface (ex. "Recette", "Production").
+ENVIRONMENT_LABEL = os.environ.get("ENVIRONMENT_LABEL", "Développement" if DEBUG else "")
 
 # --------------------------------------------------------------------------
 # Sécurité production (activée automatiquement dès que DEBUG=False)
 # --------------------------------------------------------------------------
 if not DEBUG:
-    SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "True") == "True"
+    SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "True") == "True" and not TESTING
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
     SESSION_COOKIE_SECURE = True
@@ -174,8 +185,12 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = os.path.join(BASE_DIR, "staticfiles")
 STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        # Fichiers versionnés par empreinte en production ; stockage simple
+        # pendant les tests (pas de collectstatic préalable).
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage" if TESTING
+        else "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 
@@ -209,6 +224,22 @@ POLICY_PATH = os.environ.get("POLICY_PATH", str(BASE_DIR / "artifacts" / "policy
 # l'image Docker (voir DEPLOYMENT.md), pas téléchargé au démarrage.
 MODEL_URL = os.environ.get("MODEL_URL", "")
 MODEL_SHA256 = os.environ.get("MODEL_SHA256", "")
+
+# --------------------------------------------------------------------------
+# Politique de crédit (règles d'octroi, voir scoring/rules.py)
+# --------------------------------------------------------------------------
+def _env_float(name, default):
+    return float(os.environ.get(name, default))
+
+
+CREDIT_POLICY = {
+    "max_dti_review": _env_float("POLICY_MAX_DTI_REVIEW", 35),
+    "max_dti_reject": _env_float("POLICY_MAX_DTI_REJECT", 50),
+    "min_remaining_income": _env_float("POLICY_MIN_REMAINING_INCOME", 800),
+    "max_age_at_maturity": int(_env_float("POLICY_MAX_AGE_AT_MATURITY", 75)),
+    "lgd": _env_float("POLICY_LGD", 0.45),
+    "analyst_delegation_limit": _env_float("POLICY_ANALYST_DELEGATION_LIMIT", 25000),
+}
 
 # --------------------------------------------------------------------------
 # Monitoring (Sentry, optionnel)
