@@ -87,6 +87,7 @@ def test_full_web_flow(client, analyst):
     pdf = client.get(reverse("application_report", args=[app.reference]))
     assert pdf.status_code == 200 and pdf["Content-Type"] == "application/pdf"
     assert pdf.content.startswith(b"%PDF")
+    assert b"Carlito" in pdf.content  # police embarquée, rendu identique partout
 
 
 def test_dashboard_list_and_exports_render(client, analyst, risk, auditor):
