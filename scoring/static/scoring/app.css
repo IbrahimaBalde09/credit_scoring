@@ -96,6 +96,21 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .env-tag { display: inline-block; margin-top: 10px; font-size: 10.5px; color: #8fa1b8; }
 
 .main { min-width: 0; }
+.userbar {
+  display: flex; align-items: center; justify-content: flex-end; gap: 16px;
+  padding: 12px 32px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.userbar-id { display: flex; align-items: center; gap: 10px; }
+.avatar {
+  width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0;
+  display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  background: var(--navy-800); color: #fff;
+}
+.userbar-name { display: block; font-weight: 600; font-size: 13px; color: var(--ink); }
+.userbar-role { display: block; font-size: 11.5px; color: var(--muted); }
+.logout-form { margin: 0; }
+.logout-btn { color: var(--bad); border-color: var(--line-strong); }
+.logout-btn:hover { background: var(--bad-soft); border-color: var(--bad); }
 .topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 22px 32px 0;
@@ -333,7 +348,8 @@ table.kv tr + tr th, table.kv tr + tr td { border-top: 1px dashed var(--line); }
   .g-2, .g-3, .g-4 { grid-template-columns: 1fr; }
   .fields { grid-template-columns: 1fr; }
   .fields .span-2 { grid-column: auto; }
-  .content, .topbar { padding-left: 16px; padding-right: 16px; }
+  .content, .topbar, .userbar { padding-left: 16px; padding-right: 16px; }
+  .userbar { justify-content: space-between; }
   .login-page { grid-template-columns: 1fr; }
   .login-aside { display: none; }
   .filters { grid-template-columns: 1fr; }

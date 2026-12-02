@@ -105,6 +105,18 @@ def test_dashboard_list_and_exports_render(client, analyst, risk, auditor):
     assert client.get(reverse("monitoring")).status_code == 200
 
 
+@pytest.mark.parametrize("role", ["analyst", "risk", "auditor"])
+def test_logout_button_for_every_role(client, role, request):
+    user = request.getfixturevalue(role)
+    client.force_login(user)
+    page = client.get(reverse("dashboard")).content.decode()
+    assert f'action="{reverse("logout")}"' in page and "Se déconnecter" in page
+    response = client.post(reverse("logout"))
+    assert response.status_code == 302 and response.url == reverse("login")
+    assert client.get(reverse("dashboard")).status_code == 302
+    assert AuditEvent.objects.filter(action=AuditEvent.Action.LOGOUT, actor=user).exists()
+
+
 def test_login_events_are_audited(client, analyst):
     client.post(reverse("login"), {"username": "ana", "password": "mauvais"})
     client.post(reverse("login"), {"username": "ana", "password": "Pwd-test-12345!"})

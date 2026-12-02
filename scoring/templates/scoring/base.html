@@ -71,15 +71,29 @@
       {% endif %}
     </nav>
 
+    {% if environment %}
     <div class="sidebar-foot">
-      <div class="user-name">{{ user.get_full_name|default:user.get_username }}</div>
-      <div class="user-role">{% roles_of user %}</div>
-      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="link-btn" type="submit">Se déconnecter</button></form>
-      {% if environment %}<span class="env-tag">Environnement : {{ environment }}</span>{% endif %}
+      <span class="env-tag">Environnement : {{ environment }}</span>
     </div>
+    {% endif %}
   </aside>
 
   <div class="main">
+    <header class="userbar no-print" aria-label="Utilisateur connecté">
+      <div class="userbar-id">
+        <span class="avatar" aria-hidden="true">{{ user.first_name|default:user.get_username|slice:":1"|upper }}{{ user.last_name|slice:":1"|upper }}</span>
+        <span>
+          <span class="userbar-name">{{ user.get_full_name|default:user.get_username }}</span>
+          <span class="userbar-role">{% roles_of user %}</span>
+        </span>
+      </div>
+      <form method="post" action="{% url 'logout' %}" class="logout-form">{% csrf_token %}
+        <button class="btn sm logout-btn" type="submit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+          Se déconnecter
+        </button>
+      </form>
+    </header>
     <main class="content" id="contenu">
       <div id="session-warning" class="alert warning messages" hidden>Votre session va expirer dans 2 minutes pour inactivité. Enregistrez votre saisie.</div>
       {% if messages %}
