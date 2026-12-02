@@ -1,0 +1,89 @@
+{% extends "scoring/base.html" %}
+{% load banking %}
+{% block title %}Nouvelle demande{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{% url 'application_list' %}">Dossiers</a> / Nouvelle demande</div>
+<div class="page-head">
+  <div>
+    <h1>Nouvelle demande de crédit</h1>
+    <p class="sub">Saisie du dossier, simulation en direct, puis scoring par le moteur de risque.</p>
+  </div>
+</div>
+
+{% if not model_ready %}
+<div class="alert error mt">Le moteur de scoring est indisponible : la demande ne pourra pas être scorée.</div>
+{% endif %}
+{% if form.non_field_errors %}
+<div class="alert error mt">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
+{% elif form.errors %}
+<div class="alert error mt">Le formulaire contient des erreurs : merci de vérifier les champs signalés.</div>
+{% endif %}
+
+<form method="post" id="application-form" novalidate class="grid g-main mt">
+  {% csrf_token %}
+  <div class="card">
+    <section class="form-section">
+      <h2><span class="step">1</span> Client</h2>
+      <div class="fields">
+        {% include "scoring/_field.html" with field=form.customer_reference %}
+        {% include "scoring/_field.html" with field=form.last_name %}
+        {% include "scoring/_field.html" with field=form.first_name %}
+        {% include "scoring/_field.html" with field=form.email span="span-2" %}
+        {% include "scoring/_field.html" with field=form.age %}
+      </div>
+    </section>
+    <section class="form-section">
+      <h2><span class="step">2</span> Situation financière et professionnelle</h2>
+      <div class="fields">
+        {% include "scoring/_field.html" with field=form.annual_income %}
+        {% include "scoring/_field.html" with field=form.monthly_charges span="span-2" %}
+        {% include "scoring/_field.html" with field=form.home_ownership %}
+        {% include "scoring/_field.html" with field=form.employment_length %}
+        {% include "scoring/_field.html" with field=form.credit_history_length %}
+        {% include "scoring/_field.html" with field=form.prior_default %}
+        {% include "scoring/_field.html" with field=form.loan_grade span="span-2" %}
+      </div>
+    </section>
+    <section class="form-section">
+      <h2><span class="step">3</span> Prêt demandé</h2>
+      <div class="fields">
+        {% include "scoring/_field.html" with field=form.amount %}
+        {% include "scoring/_field.html" with field=form.duration_months %}
+        {% include "scoring/_field.html" with field=form.interest_rate %}
+        {% include "scoring/_field.html" with field=form.purpose %}
+      </div>
+    </section>
+    <section class="form-section">
+      <label class="check{% if form.consent.errors %} t-bad{% endif %}">{{ form.consent }} <span>{{ form.consent.label }}</span></label>
+      {% for e in form.consent.errors %}<div class="field"><div class="errors">{{ e }}</div></div>{% endfor %}
+    </section>
+    <div class="form-foot">
+      <span class="t-muted">Le score est une aide à la décision : la décision finale revient à un collaborateur habilité.</span>
+      <button type="submit" class="btn primary" {% if not model_ready %}disabled{% endif %}>Scorer le dossier</button>
+    </div>
+  </div>
+
+  <aside>
+    <div class="card sim">
+      <div class="card-head"><h2>Simulation</h2><span class="hint">Calcul indicatif</span></div>
+      <div class="card-body">
+        <div class="kpi-label">Mensualité</div>
+        <div class="sim-figure" id="sim-payment">—</div>
+        <table class="kv mt">
+          <tr><th>Coût total des intérêts</th><td id="sim-cost">—</td></tr>
+          <tr><th>Montant total dû</th><td id="sim-total">—</td></tr>
+          <tr><th>Reste à vivre mensuel</th><td id="sim-rav">—</td></tr>
+          <tr><th>Âge en fin de prêt</th><td id="sim-age">—</td></tr>
+        </table>
+        <div class="mt">
+          <div class="kpi-label">Taux d'effort après crédit : <strong id="sim-dti">—</strong></div>
+          <div class="meter"><div class="meter-bar"><span class="meter-pin" id="sim-pin"></span></div>
+            <div class="meter-scale"><span class="s0">0 %</span><span class="s35">35 %</span><span class="s50">50 %</span></div></div>
+        </div>
+        <div class="mt" id="sim-flags" aria-live="polite"></div>
+      </div>
+    </div>
+  </aside>
+</form>
+{{ policy|json_script:"policy-data" }}
+{% endblock %}

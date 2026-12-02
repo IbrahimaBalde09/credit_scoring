@@ -9,21 +9,19 @@ python manage.py collectstatic --noinput
 
 if [ -n "$DJANGO_SUPERUSER_USERNAME" ] && [ -n "$DJANGO_SUPERUSER_PASSWORD" ]; then
     echo "==> Vérification du compte superutilisateur initial..."
-    python manage.py shell -c "
-from django.contrib.auth import get_user_model
-User = get_user_model()
-username = '$DJANGO_SUPERUSER_USERNAME'
-if not User.objects.filter(username=username).exists():
-    User.objects.create_superuser(
-        username=username,
-        email='$DJANGO_SUPERUSER_EMAIL',
-        password='$DJANGO_SUPERUSER_PASSWORD',
-    )
-    print(f'Superutilisateur {username} créé.')
-else:
-    print(f'Superutilisateur {username} existe déjà.')
-"
+    # createsuperuser lit DJANGO_SUPERUSER_* dans l'environnement : aucun
+    # secret n'est interpolé dans du code exécuté.
+    python manage.py createsuperuser --noinput 2>/dev/null         && echo "Superutilisateur créé."         || echo "Superutilisateur déjà existant."
 fi
+
+if [ "$DEMO_MODE" = "True" ] && [ -n "$DEMO_PASSWORD" ]; then
+    echo "==> Mode démonstration : comptes et dossiers fictifs..."
+    # Le mot de passe est lu dans DEMO_PASSWORD (jamais passé en argument).
+    python manage.py seed_demo --force --if-empty
+fi
+
+echo "==> Vérification du journal d'audit..."
+python manage.py verify_audit_chain || echo "ALERTE : intégrité du journal d'audit compromise."
 
 echo "==> Démarrage de gunicorn..."
 exec gunicorn config.wsgi:application \

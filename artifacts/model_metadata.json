@@ -1,25 +1,55 @@
 {
-  "trained_at_utc": "20260818-204508",
-  "dataset_fingerprint_sha256": "ce3c6d216771",
-  "n_train": 25928,
-  "n_test": 6483,
-  "cv_auc_mean": 0.9315,
-  "cv_auc_std": 0.0026,
-  "test_auc": 0.9271,
-  "test_brier_score": 0.0572,
-  "test_ks_statistic": 0.7269,
-  "policy": {
-    "t_accept": 0.09,
-    "t_reject": 0.2,
-    "accept_rate": 0.5806,
-    "review_rate": 0.2203,
-    "reject_rate": 0.1991,
-    "accepted_default_rate": 0.0396,
-    "rejected_default_rate": 0.8404,
-    "accepted_count": 3764,
-    "review_count": 1428,
-    "rejected_count": 1291
+  "version": "xgb-mono-20261201-222000",
+  "trained_at_utc": "2026-12-01T22:20:00+00:00",
+  "algorithm": "XGBoost (contraintes de monotonie) + OneHotEncoder",
+  "features": [
+    "person_age",
+    "person_income",
+    "person_emp_length",
+    "loan_amnt",
+    "loan_int_rate",
+    "loan_percent_income",
+    "cb_person_cred_hist_length",
+    "person_home_ownership",
+    "loan_intent",
+    "loan_grade",
+    "cb_person_default_on_file"
+  ],
+  "monotone_constraints": {
+    "person_income": -1,
+    "loan_int_rate": 1,
+    "loan_percent_income": 1
   },
-  "version": "xgb-calibrated-20260818-204508",
-  "sha256": "988d4d60bc9c050a6c0cf4bc169b6f5268475d6f59fcba59b61f82b47f7aa18d"
+  "dataset_fingerprint_sha256": "ce3c6d2167717bf1",
+  "n_train": 25927,
+  "n_test": 6482,
+  "cv_auc_mean": 0.9298,
+  "cv_auc_std": 0.0028,
+  "test_auc": 0.9347,
+  "test_gini": 0.8695,
+  "test_ks_statistic": 0.7358,
+  "test_brier_score": 0.0558,
+  "test_default_rate": 0.2188,
+  "policy": {
+    "t_accept": 0.105,
+    "t_reject": 0.225,
+    "accept_rate": 0.6168,
+    "review_rate": 0.154,
+    "reject_rate": 0.2293,
+    "accepted_default_rate": 0.0385,
+    "review_default_rate": 0.1373,
+    "rejected_default_rate": 0.7584
+  },
+  "risk_appetite": {
+    "max_accepted_default_rate": 0.04,
+    "min_rejected_default_rate": 0.75
+  },
+  "libraries": {
+    "python": "3.12.10",
+    "scikit-learn": "1.5.2",
+    "xgboost": "2.1.1",
+    "pandas": "2.2.3",
+    "numpy": "1.26.4"
+  },
+  "sha256": "b272078d450ab6cd00d2ae51b6647aab3df9595a4f88e5412d6cd877ed2988fe"
 }

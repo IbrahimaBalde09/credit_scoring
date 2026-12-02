@@ -1,192 +1,64 @@
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connexion — Credit Scoring Platform</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
-<style>
-  * { box-sizing: border-box; }
-
-  body {
-    margin: 0;
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: 'Inter', 'Segoe UI', Arial, sans-serif;
-    background: radial-gradient(1000px 560px at 80% -10%, rgba(184, 147, 90, 0.10), transparent 60%),
-                linear-gradient(180deg, #0a1a2f, #081625);
-    color: #0c2138;
-    padding: 24px;
-  }
-
-  .login-card {
-    width: 100%;
-    max-width: 400px;
-    background: #fbfaf7;
-    border-radius: 16px;
-    box-shadow: 0 30px 70px rgba(0, 0, 0, 0.35);
-    padding: 40px 36px 32px;
-    border-top: 3px solid #b8935a;
-  }
-
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 28px;
-  }
-
-  .brand-icon {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    background: linear-gradient(135deg, #b8935a, #8f6f3f);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .brand-icon svg { width: 22px; height: 22px; }
-
-  .brand-text h2 {
-    margin: 0;
-    font-family: 'Fraunces', Georgia, serif;
-    font-size: 17px;
-    font-weight: 700;
-    color: #0c2138;
-    line-height: 1.2;
-  }
-
-  .brand-text span {
-    font-size: 12px;
-    color: #64748b;
-  }
-
-  h1 {
-    font-family: 'Fraunces', Georgia, serif;
-    font-size: 23px;
-    font-weight: 600;
-    margin: 0 0 6px;
-    color: #0c2138;
-  }
-
-  .subtitle {
-    font-size: 13.5px;
-    color: #64748b;
-    margin: 0 0 26px;
-    line-height: 1.5;
-  }
-
-  .alert-error {
-    background: #fbebe9;
-    border: 1px solid #e8b3ac;
-    color: #7c2a21;
-    padding: 11px 14px;
-    border-radius: 10px;
-    font-size: 13.5px;
-    margin-bottom: 20px;
-  }
-
-  .form-group { margin-bottom: 18px; }
-
-  .form-group label {
-    display: block;
-    font-size: 12.5px;
-    font-weight: 700;
-    color: #0c2138;
-    margin-bottom: 6px;
-  }
-
-  .form-group input {
-    width: 100%;
-    padding: 11px 14px;
-    border-radius: 9px;
-    border: 1.5px solid #e6e2da;
-    background: #ffffff;
-    font-size: 14px;
-    font-family: 'Inter', sans-serif;
-    color: #0c2138;
-    outline: none;
-    transition: border-color .15s, box-shadow .15s;
-  }
-
-  .form-group input:focus {
-    border-color: #b8935a;
-    box-shadow: 0 0 0 4px rgba(184, 147, 90, .18);
-  }
-
-  .btn-primary {
-    width: 100%;
-    padding: 13px 14px;
-    border: 0;
-    border-radius: 10px;
-    background: #0f2440;
-    color: white;
-    font-family: 'Inter', sans-serif;
-    font-size: 14.5px;
-    font-weight: 700;
-    cursor: pointer;
-    margin-top: 6px;
-    box-shadow: 0 14px 30px rgba(15, 36, 64, 0.30);
-    transition: background .15s, transform .1s;
-  }
-
-  .btn-primary:hover { background: #0a1c33; }
-  .btn-primary:active { transform: translateY(1px); }
-
-  .footer-note {
-    text-align: center;
-    margin-top: 24px;
-    font-size: 11.5px;
-    color: #94a3b8;
-  }
-</style>
-</head>
-
-<body>
-
-  <div class="login-card">
+{% extends "scoring/base.html" %}
+{% block title %}Connexion{% endblock %}
+{% block body %}
+<div class="login-page">
+  <section class="login-aside">
     <div class="brand">
-      <div class="brand-icon">
-        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M12 2L4 5v6c0 5.25 3.4 9.9 8 11 4.6-1.1 8-5.75 8-11V5l-8-3z" fill="#ffffff" fill-opacity="0.92"/>
-          <path d="M9.5 12.2l1.8 1.8 3.2-3.6" stroke="#1d3f5e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </div>
-      <div class="brand-text">
-        <h2>Credit Scoring</h2>
-        <span>Plateforme interne</span>
-      </div>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>
+      </span>
+      <span><span class="brand-name">Crédit Scoring</span><br><span class="brand-sub">Octroi &amp; risque de crédit</span></span>
     </div>
+    <div>
+      <h1>Instruction des demandes de crédit à la consommation</h1>
+      <p>Outil d'aide à la décision : score de défaut explicable, politique d'octroi, workflow de validation et piste d'audit.</p>
+      <ul class="login-points">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 5 5L20 7"/></svg>Probabilité de défaut XGBoost, explicabilité SHAP par dossier</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 5 5L20 7"/></svg>Règles d'octroi : taux d'effort, reste à vivre, âge en fin de prêt</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 5 5L20 7"/></svg>Contrôle des 4 yeux sur les dérogations et hors délégation</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 5 5L20 7"/></svg>Journal d'audit chaîné et infalsifiable</li>
+      </ul>
+    </div>
+    <p class="legal">Accès réservé aux collaborateurs habilités. Toutes les actions sont tracées.</p>
+  </section>
 
-    <h1>Connexion</h1>
-    <p class="subtitle">Accès réservé aux analystes habilités. Renseignez vos identifiants pour accéder au module de scoring.</p>
-
-    {% if form.errors %}
-      <div class="alert-error">Identifiant ou mot de passe incorrect. Merci de réessayer.</div>
-    {% endif %}
-
-    <form method="post">
+  <section class="login-main">
+    <form method="post" class="login-card" novalidate>
       {% csrf_token %}
-      <div class="form-group">
+      <h2>Connexion</h2>
+      <p class="sub">Identifiez-vous avec votre compte collaborateur.</p>
+      {% if form.non_field_errors %}
+        <div class="alert error">Identifiant ou mot de passe incorrect.</div>
+      {% endif %}
+      <div class="field mt">
         <label for="id_username">Identifiant</label>
-        {{ form.username }}
+        <input type="text" name="username" id="id_username" autocomplete="username" autofocus required value="{{ form.username.value|default:'' }}">
       </div>
-      <div class="form-group">
+      <div class="field">
         <label for="id_password">Mot de passe</label>
-        {{ form.password }}
+        <input type="password" name="password" id="id_password" autocomplete="current-password" required>
       </div>
       <input type="hidden" name="next" value="{{ next }}">
-      <button type="submit" class="btn-primary">Se connecter</button>
+      <button type="submit" class="btn primary">Se connecter</button>
+      {% if demo_accounts %}
+      <div class="demo-box" aria-label="Accès de démonstration">
+        <div class="demo-head">
+          <span class="badge info">Démonstration</span>
+          <span>Données entièrement fictives · mot de passe commun : <code>{{ demo_password }}</code></span>
+        </div>
+        <div class="demo-accounts">
+          {% for username, label, hint in demo_accounts %}
+          <button type="button" class="demo-account" data-demo-user="{{ username }}" data-demo-password="{{ demo_password }}">
+            <strong>{{ label }}</strong>
+            <span>{{ hint }}</span>
+            <code>{{ username }}</code>
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      <p class="legal">Après 10 tentatives par minute, l'accès est temporairement bloqué. La session expire après 30 minutes d'inactivité.</p>
     </form>
-
-    <p class="footer-note">Connexion sécurisée · Accès audité</p>
-  </div>
-
-</body>
-</html>
+  </section>
+</div>
+{% endblock %}

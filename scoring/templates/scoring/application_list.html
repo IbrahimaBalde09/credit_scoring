@@ -1,0 +1,39 @@
+{% extends "scoring/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ title }}</h1>
+    <p class="sub">{% if subtitle %}{{ subtitle }}{% else %}{{ page_obj.paginator.count }} dossier{{ page_obj.paginator.count|pluralize }}{% endif %}</p>
+  </div>
+  <div class="actions">
+    {% if filter_form and perms.scoring.view_portfolio %}<a class="btn" href="{% url 'export_csv' %}?{{ querystring }}">Exporter (CSV)</a>{% endif %}
+    {% if perms.scoring.add_creditapplication %}<a class="btn primary" href="{% url 'application_new' %}">Nouvelle demande</a>{% endif %}
+  </div>
+</div>
+
+<section class="card mt">
+  {% if filter_form %}
+  <form method="get" class="filters">
+    <div><label for="id_q">Recherche</label>{{ filter_form.q }}</div>
+    <div><label for="id_status">Statut</label>{{ filter_form.status }}</div>
+    <div><label for="id_recommendation">Recommandation</label>{{ filter_form.recommendation }}</div>
+    <div><label for="id_start">Du</label>{{ filter_form.start }}</div>
+    <div><label for="id_end">Au</label>{{ filter_form.end }}</div>
+    <div class="actions"><button class="btn primary" type="submit">Filtrer</button><a class="btn" href="?">Réinitialiser</a></div>
+  </form>
+  {% endif %}
+  <div class="card-body flush table-wrap">
+    {% include "scoring/_application_table.html" with rows=page_obj.object_list sortable=True %}
+  </div>
+  {% if page_obj.paginator.num_pages > 1 %}
+  <div class="pagination">
+    <span>Page {{ page_obj.number }} sur {{ page_obj.paginator.num_pages }}</span>
+    <span class="pages">
+      {% if page_obj.has_previous %}<a class="btn sm" href="?{{ querystring }}&page={{ page_obj.previous_page_number }}">← Précédente</a>{% endif %}
+      {% if page_obj.has_next %}<a class="btn sm" href="?{{ querystring }}&page={{ page_obj.next_page_number }}">Suivante →</a>{% endif %}
+    </span>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

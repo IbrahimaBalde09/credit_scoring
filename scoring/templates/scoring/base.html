@@ -1,19 +1,111 @@
-<!doctype html>
+{% load static banking %}<!doctype html>
 <html lang="fr">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>{% block title %}Credit Scoring Platform{% endblock %}</title>
-  {% load static %}
-  <link rel="stylesheet" href="{% static 'scoring/ui.css' %}">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Crédit Scoring{% endblock %} · Crédit Scoring</title>
+  <link rel="stylesheet" href="{% static 'scoring/app.css' %}">
+  <link rel="icon" href="data:,">
 </head>
+<body data-session-ttl="{{ session_ttl|default:0 }}">
+{% block body %}
+<div class="shell">
+  <aside class="sidebar" aria-label="Navigation principale">
+    <a class="brand" href="{% url 'home' %}">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>
+      </span>
+      <span><span class="brand-name">Crédit Scoring</span><br><span class="brand-sub">Octroi &amp; risque de crédit</span></span>
+    </a>
 
-<body>
-  <div class="bg">
-    <div class="noise"></div>
-    <div class="container">
-      {% block content %}{% endblock %}
+    <nav class="nav">
+      <div class="nav-section">Activité</div>
+      {% if perms.scoring.view_portfolio %}
+      <a href="{% url 'dashboard' %}" class="{% if nav == 'dashboard' %}active{% endif %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        Tableau de bord
+      </a>
+      {% endif %}
+      {% if perms.scoring.add_creditapplication %}
+      <a href="{% url 'application_new' %}" class="{% if nav == 'new' %}active{% endif %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+        Nouvelle demande
+      </a>
+      {% endif %}
+      {% if perms.scoring.view_creditapplication %}
+      <a href="{% url 'application_list' %}" class="{% if nav == 'applications' %}active{% endif %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>
+        Dossiers
+        {% if nav_decision_count %}<span class="count" title="En attente de décision">{{ nav_decision_count }}</span>{% endif %}
+      </a>
+      {% endif %}
+      {% if perms.scoring.validate_application %}
+      <a href="{% url 'validation_queue' %}" class="{% if nav == 'validation' %}active{% endif %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+        Validation 4 yeux
+        {% if nav_validation_count %}<span class="count">{{ nav_validation_count }}</span>{% endif %}
+      </a>
+      {% endif %}
+
+      {% if perms.scoring.view_monitoring or perms.scoring.view_auditevent_log or user.is_staff %}
+      <div class="nav-section">Contrôle</div>
+      {% endif %}
+      {% if perms.scoring.view_monitoring %}
+      <a href="{% url 'monitoring' %}" class="{% if nav == 'monitoring' %}active{% endif %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+        Monitoring modèle
+      </a>
+      {% endif %}
+      {% if perms.scoring.view_auditevent_log %}
+      <a href="{% url 'audit_log' %}" class="{% if nav == 'audit' %}active{% endif %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        Journal d'audit
+      </a>
+      {% endif %}
+      {% if user.is_staff %}
+      <a href="{% url 'admin:index' %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        Administration
+      </a>
+      {% endif %}
+    </nav>
+
+    {% if environment %}
+    <div class="sidebar-foot">
+      <span class="env-tag">Environnement : {{ environment }}</span>
     </div>
+    {% endif %}
+  </aside>
+
+  <div class="main">
+    <header class="userbar no-print" aria-label="Utilisateur connecté">
+      <div class="userbar-id">
+        <span class="avatar" aria-hidden="true">{{ user.first_name|default:user.get_username|slice:":1"|upper }}{{ user.last_name|slice:":1"|upper }}</span>
+        <span>
+          <span class="userbar-name">{{ user.get_full_name|default:user.get_username }}</span>
+          <span class="userbar-role">{% roles_of user %}</span>
+        </span>
+      </div>
+      <form method="post" action="{% url 'logout' %}" class="logout-form">{% csrf_token %}
+        <button class="btn sm logout-btn" type="submit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+          Se déconnecter
+        </button>
+      </form>
+    </header>
+    <main class="content" id="contenu">
+      <div id="session-warning" class="alert warning messages" hidden>Votre session va expirer dans 2 minutes pour inactivité. Enregistrez votre saisie.</div>
+      {% if messages %}
+      <div class="messages" role="status">
+        {% for message in messages %}<div class="alert {{ message.tags }}">{{ message }}</div>{% endfor %}
+      </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
   </div>
+</div>
+{% endblock %}
+<script src="{% static 'scoring/app.js' %}" defer></script>
 </body>
 </html>

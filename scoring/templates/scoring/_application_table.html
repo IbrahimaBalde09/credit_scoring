@@ -1,0 +1,35 @@
+{% load banking %}
+{% if rows %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{% if sortable %}<a href="?{{ querystring }}&sort={% sort_link 'ref' %}">Dossier</a>{% else %}Dossier{% endif %}</th>
+      <th>Client</th>
+      <th>{% if sortable %}<a href="?{{ querystring }}&sort={% sort_link 'date' %}">Date</a>{% else %}Date{% endif %}</th>
+      <th class="num">{% if sortable %}<a href="?{{ querystring }}&sort={% sort_link 'amount' %}">Montant</a>{% else %}Montant{% endif %}</th>
+      <th class="num">Mensualité</th>
+      <th class="num">{% if sortable %}<a href="?{{ querystring }}&sort={% sort_link 'pd' %}">PD</a>{% else %}PD{% endif %}</th>
+      <th>Note</th>
+      <th>Recommandation</th>
+      <th>Statut</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for a in rows %}
+    <tr>
+      <td class="ref"><a href="{% url 'application_detail' a.reference %}">{{ a.reference }}</a></td>
+      <td>{{ a.customer.reference }}{% if a.customer.display_name %}<br><span class="t-muted">{{ a.customer.display_name }}</span>{% endif %}</td>
+      <td class="t-muted">{{ a.created_at|date:"d/m/Y H:i" }}</td>
+      <td class="num">{{ a.amount|eur }}</td>
+      <td class="num">{{ a.monthly_payment|eur:2 }}</td>
+      <td class="num">{{ a.probability_pct|pct:2 }}</td>
+      <td><span class="rating {{ a.rating|rating_tone }}">{{ a.rating }}</span></td>
+      <td><span class="badge {{ a.recommendation|tone }}">{{ a.get_recommendation_display }}</span></td>
+      <td><span class="badge plain {{ a.status|tone }}">{{ a.get_status_display }}</span>{% if a.is_override %} <span class="badge plain warn" title="Dérogation à la recommandation">Dérogation</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Aucun dossier.</p>
+{% endif %}

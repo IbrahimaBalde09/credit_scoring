@@ -1,0 +1,110 @@
+{% extends "scoring/base.html" %}
+{% load banking %}
+{% block title %}Monitoring du modèle{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Monitoring du modèle</h1>
+    <p class="sub">Performance de validation, stabilité des populations (PSI) et usage de la politique de décision.</p>
+  </div>
+  <form method="get" class="actions">
+    <label class="sr-only" for="period">Période</label>
+    <select name="period" id="period" data-autosubmit>
+      {% for value, label in periods %}<option value="{{ value }}" {% if value == period %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+
+<section class="card mt">
+  <div class="card-head"><h2>Fiche du modèle en production</h2><span class="hint mono">{{ meta.version|default:"—" }}</span></div>
+  <div class="card-body">
+    <div class="grid g-4">
+      <div><div class="kpi-label">AUC (test)</div><div class="metric-big">{{ meta.test_auc|num:3 }}</div><div class="kpi-foot">Validation croisée {{ meta.cv_auc_mean|num:3 }} ± {{ meta.cv_auc_std|num:3 }}</div></div>
+      <div><div class="kpi-label">Gini</div><div class="metric-big">{{ meta.test_gini|num:3 }}</div><div class="kpi-foot">Pouvoir discriminant</div></div>
+      <div><div class="kpi-label">KS</div><div class="metric-big">{{ meta.test_ks_statistic|num:3 }}</div><div class="kpi-foot">Séparation bons / mauvais</div></div>
+      <div><div class="kpi-label">Brier score</div><div class="metric-big">{{ meta.test_brier_score|num:4 }}</div><div class="kpi-foot">Qualité de calibration</div></div>
+    </div>
+    <table class="kv mt-l">
+      <tr><th>Algorithme</th><td>{{ meta.algorithm|default:"—" }}</td></tr>
+      <tr><th>Entraîné le</th><td>{{ meta.trained_at_utc|default:"—" }}</td></tr>
+      <tr><th>Échantillons (apprentissage / test)</th><td>{{ meta.n_train|num }} / {{ meta.n_test|num }}</td></tr>
+      <tr><th>Seuils (accord / refus)</th><td>PD &lt; {{ policy.t_accept|times:100|num:1 }} % · PD ≥ {{ policy.t_reject|times:100|num:1 }} %</td></tr>
+      <tr><th>Taux de défaut attendu en zone « Favorable »</th><td>{{ meta.policy.accepted_default_rate|times:100|pct:2 }} (appétit max. {{ meta.risk_appetite.max_accepted_default_rate|times:100|pct:1 }})</td></tr>
+      <tr><th>Empreinte de l'artefact</th><td class="mono">{{ meta.sha256|slice:":16" }}…</td></tr>
+    </table>
+  </div>
+</section>
+
+<div class="grid g-2 mt">
+  <section class="card">
+    <div class="card-head"><h2>Stabilité des populations (PSI)</h2>
+      <span class="hint">{{ drift.n }} dossier{{ drift.n|pluralize }} sur {{ drift.days }} jours</span></div>
+    <div class="card-body flush">
+      {% if not drift.available %}
+        <p class="empty">Profil de référence absent (artifacts/reference_profile.json).</p>
+      {% elif not drift.n %}
+        <p class="empty">Aucun dossier sur la période.</p>
+      {% else %}
+        {% if not drift.enough_data %}<div class="alert warning messages" role="note">Échantillon inférieur à 30 dossiers : indicateurs peu fiables.</div>{% endif %}
+        <table class="data">
+          <thead><tr><th>Variable</th><th>Type</th><th>PSI</th><th>État</th></tr></thead>
+          <tbody>
+            {% if drift.score_psi is not None %}
+            <tr><td><strong>Score (PD)</strong><br><span class="t-muted">PD moyenne {{ drift.mean_pd_obs|times:100|pct:2 }} vs {{ drift.mean_pd_ref|times:100|pct:2 }} en référence</span></td><td>Sortie</td>
+              <td><div class="psi-cell"><div class="progress psi-bar"><span class="{{ drift.score_status|tone }}" data-w="{{ drift.score_psi|bar_width:0.5 }}"></span></div><span class="mono">{{ drift.score_psi|num:3 }}</span></div></td>
+              <td><span class="badge {{ drift.score_status|tone }}">{% if drift.score_status == "stable" %}Stable{% elif drift.score_status == "watch" %}À surveiller{% else %}Dérive{% endif %}</span></td></tr>
+            {% endif %}
+            {% for f in drift.features %}
+            <tr><td>{{ f.label }}</td><td class="t-muted">{{ f.kind }}</td>
+              <td><div class="psi-cell"><div class="progress psi-bar"><span class="{{ f.status|tone }}" data-w="{{ f.psi|bar_width:0.5 }}"></span></div><span class="mono">{{ f.psi|num:3 }}</span></div></td>
+              <td><span class="badge {{ f.status|tone }}">{% if f.status == "stable" %}Stable{% elif f.status == "watch" %}À surveiller{% else %}Dérive{% endif %}</span></td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <p class="help t-muted card-body">PSI &lt; 0,10 : stable · 0,10 – 0,25 : à surveiller · &gt; 0,25 : dérive significative, revue du modèle requise.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Répartition des recommandations</h2><span class="hint">Observé vs attendu (validation)</span></div>
+      <div class="card-body flush">
+        <table class="data">
+          <thead><tr><th>Zone</th><th class="num">Observé</th><th class="num">Attendu</th><th class="num">Écart</th></tr></thead>
+          <tbody>
+            {% for z in stats.zones %}
+            <tr><td><span class="badge {{ z.tone }}">{{ z.label }}</span></td><td class="num">{{ z.observed|pct }}</td><td class="num">{{ z.expected|pct }}</td>
+              <td class="num">{% if z.delta > 0 %}+{% endif %}{{ z.delta|num:1 }} pt</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Usage de la politique</h2></div>
+      <div class="card-body">
+        <table class="kv">
+          <tr><th>Dossiers scorés (hors reprise)</th><td>{{ stats.n }}</td></tr>
+          <tr><th>PD moyenne</th><td>{{ stats.avg_pd|pct:2 }}</td></tr>
+          <tr><th>Recommandations relevées par les règles</th><td>{{ stats.rules_escalation_rate|pct }}</td></tr>
+          <tr><th>Taux de dérogation des analystes</th><td class="{% if stats.override_rate > 10 %}t-bad{% endif %}">{{ stats.override_rate|pct }}</td></tr>
+        </table>
+        <p class="help t-muted mt">Un taux de dérogation durablement supérieur à 10 % doit être analysé : il peut révéler un modèle inadapté ou des pratiques d'octroi non conformes.</p>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Paramètres de la politique de crédit</h2></div>
+      <div class="card-body">
+        <table class="kv">
+          <tr><th>Taux d'effort (examen / refus)</th><td>{{ credit_policy.max_dti_review|num }} % / {{ credit_policy.max_dti_reject|num }} %</td></tr>
+          <tr><th>Reste à vivre minimal</th><td>{{ credit_policy.min_remaining_income|eur }}</td></tr>
+          <tr><th>Âge maximal en fin de prêt</th><td>{{ credit_policy.max_age_at_maturity }} ans</td></tr>
+          <tr><th>Délégation analyste</th><td>{{ credit_policy.analyst_delegation_limit|eur }}</td></tr>
+          <tr><th>LGD retenue</th><td>{{ credit_policy.lgd|times:100|pct:0 }}</td></tr>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
